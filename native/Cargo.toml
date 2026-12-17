@@ -1,0 +1,87 @@
+[package]
+name = "quicknote-native"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "QuickNote drawn on the CPU: the study screen, as a first measured step"
+
+[lib]
+name = "quicknote_native"
+
+[[bin]]
+name = "quicknote-native"
+path = "src/main.rs"
+
+[dependencies]
+# What the server sealed the keys of the AI providers with.
+aes-gcm = "0.10"
+base64 = "0.22"
+# Still 0.x: pinned so that an upgrade is always a decision.
+cpui = { version = "=0.3.0", features = ["jpeg", "webp"] }
+# Its way to shrink a picture, which it keeps to itself.
+cpui-render = "=0.3.0"
+getrandom = "0.4"
+# To tell a letter from its accent, as the server does when it ties a question to a notion. The
+# version cpui already brings.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# What is a letter and what is a figure, in every alphabet, as the server sees them. Already there too.
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
+# The hour of this computer, for the dates the server writes in UTC.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+# To shrink the pages of a PDF. The version cpui already brings.
+miniz_oxide = "0.9"
+# The prompts and the answers of the AIs are told apart with the expressions the server had.
+regex = "1"
+# The database of the person's own files, with SQLite itself: nothing to install.
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+# In the order things were written: the names the server gives to its plans are hashes of them.
+serde_json = { version = "1", features = ["preserve_order"] }
+# The server names what is learnt by a hash: both must find the same name.
+sha2 = "0.10"
+# No compression, no cookies. Pinned: the secure connection, which is the one of Windows, hangs on
+# parts of it that may change.
+ureq = { version = "=3.6.0", default-features = false, features = ["json"] }
+
+[target.'cfg(windows)'.dependencies]
+# To speak to the AIs in secret, through what Windows has for it.
+native-tls = "0.2"
+# The icon near the clock, the notifications, the room left on the disk, and the OCR programs
+# ended with this one. The version cpui already
+# brings.
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The OCR that comes with Windows, and its reader of pictures and of PDFs. The version cpui already
+# brings, through accesskit: nothing more is downloaded.
+windows = { version = "0.62", features = [
+  "Data_Pdf",
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+  "Win32_System_WinRT",
+] }
+windows-future = "0.3"
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

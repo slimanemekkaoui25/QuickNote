@@ -1,0 +1,199 @@
+{
+ "source": "https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0",
+ "paddlex": "3.5.2",
+ "bytes": 1742475109,
+ "models": {
+  "latin_PP-OCRv5_mobile_rec": {
+   "inference.json": {
+    "size": 217712,
+    "sha256": "820b2ee8e5072de5156c3d55124c2b03c82ef278d59f453f857c0789bacb4da1"
+   },
+   "inference.pdiparams": {
+    "size": 7965915,
+    "sha256": "53cdc8b481a7394bb108f96d0fb3432b0a8f392e22c7d18f06dbb2d42b8b25f9"
+   },
+   "inference.yml": {
+    "size": 6817,
+    "sha256": "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84"
+   }
+  },
+  "PP-DocBlockLayout": {
+   "inference.json": {
+    "size": 1081363,
+    "sha256": "abea237f1e53d3dc3bf7ea1321dfebe78552a6070e567dfc94028b622fd575e8"
+   },
+   "inference.pdiparams": {
+    "size": 128841073,
+    "sha256": "0ab733dcabfee41517b68b37fde4c696129b88096a93f8b9d8feaa43c27c8942"
+   },
+   "inference.yml": {
+    "size": 1619,
+    "sha256": "3d3d5035825b1a2de3348c646e463798d85b9f8c7c5155a81757172261036e1b"
+   }
+  },
+  "PP-DocLayout_plus-L": {
+   "inference.json": {
+    "size": 1081621,
+    "sha256": "99bd09c0a1b9e88d35c65c305b91711d98055fc94b4a6eecd50da02e04729384"
+   },
+   "inference.pdiparams": {
+    "size": 129307978,
+    "sha256": "24ca3e2e442164505e250deef59f7ee9a54ea12dd32875c9cd6155d959dc97da"
+   },
+   "inference.yml": {
+    "size": 1838,
+    "sha256": "d60f782a16f96afb27e8280399899a94c3e9ffc694ffb2f913ea00af1c522f1e"
+   }
+  },
+  "PP-FormulaNet_plus-L": {
+   "inference.json": {
+    "size": 1650354,
+    "sha256": "ad259c4b896d99aa3479336b9121112fb40ff1ababfbf8765a3428a3b86df582"
+   },
+   "inference.pdiparams": {
+    "size": 727598255,
+    "sha256": "4245c39c181d1d21e472bc85c7434df9b23f177be46552c0542bf153addbc355"
+   },
+   "inference.yml": {
+    "size": 2244564,
+    "sha256": "afc92a2737268da0499c37b0b6741da268c369fd7424667fcfeb8fa6c7b22d30"
+   }
+  },
+  "PP-LCNet_x1_0_doc_ori": {
+   ".msc": {
+    "size": 366,
+    "sha256": "97b5d9da39f10237c3301604c38259e68ef2a8ba895fb3a28b518acb8d56a9fe"
+   },
+   ".mv": {
+    "size": 67,
+    "sha256": "8a35518fb5db926ff6d4a2df6f3fc833a5c528c750805e448e98d431aba1798d"
+   },
+   "config.json": {
+    "size": 2561,
+    "sha256": "e49f6be2fe4034232b05fb80d983a7b9bde4592d4a52812129c9a348057d3147"
+   },
+   "inference.json": {
+    "size": 104441,
+    "sha256": "3580978602f309c3554508dd85d4fe09b73a7e0d80d7f9e63258f5b72c390c69"
+   },
+   "inference.pdiparams": {
+    "size": 6754166,
+    "sha256": "e8d6e7c5d264507e40e58a655779059d616b20d7441ea22047d829eb3931989c"
+   },
+   "inference.yml": {
+    "size": 766,
+    "sha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
+   },
+   "README.md": {
+    "size": 6831,
+    "sha256": "1575198e849fd659e26a670b877bd2b3f3e89ba98d0cfb60360f4dd40ff9c864"
+   }
+  },
+  "PP-LCNet_x1_0_table_cls": {
+   "inference.json": {
+    "size": 104441,
+    "sha256": "43401e76ed7b0e34787533016ea4ec9193d5b5964c3f948991fc5b531651ef33"
+   },
+   "inference.pdiparams": {
+    "size": 6743918,
+    "sha256": "d0224afd9cfddf22da17407c6c78491baaa1f25922fbb312c9b0d2037c802db0"
+   },
+   "inference.yml": {
+    "size": 762,
+    "sha256": "891b1f4b0ccddaf6aca0fce8c8a38e5ab5da9f62fb9adaa7c75e161ee03bb787"
+   }
+  },
+  "PP-LCNet_x1_0_textline_ori": {
+   "img_textline180_demo_res.jpg": {
+    "size": 6897,
+    "sha256": "69aa9e920a574c44b625e3929155e7193c488447612be04dd95feed74d4e231b"
+   },
+   "img_textline180_demo_res.json": {
+    "size": 236,
+    "sha256": "b5da01345cee9639e44572607d0afa5292afc3d93fd7b0a2b27f60cfb8d32650"
+   },
+   "inference.json": {
+    "size": 104399,
+    "sha256": "b81929eeaff8e52db0fafb49c9fbfc5bc0572f81641fe0179cc52096323fb4d4"
+   },
+   "inference.pdiparams": {
+    "size": 6743918,
+    "sha256": "0de2bcf996cf553e2b848dd7b1769dafffc6917b1ccdf55c1d8efe7909fbf743"
+   },
+   "inference.yml": {
+    "size": 735,
+    "sha256": "8d5120d0e1a30a9df7ed46aa9119da3796ed066777089d1c1d705f132d5e90f9"
+   }
+  },
+  "PP-OCRv5_server_det": {
+   "inference.json": {
+    "size": 402480,
+    "sha256": "af5876933d8806a1b50d895867e0781e135cd92ff37381992828fc8d1b842d28"
+   },
+   "inference.pdiparams": {
+    "size": 87932887,
+    "sha256": "183146fe9d9910352f68482f623bcbbb9fa7b9e8fa1463b9ad288cef00524d2d"
+   },
+   "inference.yml": {
+    "size": 903,
+    "sha256": "28fb721efc3634fc8aa677e474b9602cb815a91cf569ef357a7a553d7b3ce685"
+   }
+  },
+  "RT-DETR-L_wired_table_cell_det": {
+   "inference.json": {
+    "size": 1081363,
+    "sha256": "abea237f1e53d3dc3bf7ea1321dfebe78552a6070e567dfc94028b622fd575e8"
+   },
+   "inference.pdiparams": {
+    "size": 128841073,
+    "sha256": "357321c2845f0a035e8d118622649685a3cdb89d28b09a64e45a5a3df7a9fedc"
+   },
+   "inference.yml": {
+    "size": 1630,
+    "sha256": "edf6d6180f2b9e3e666c744ee5ded38a72c6ef9056cd193250e3e55ba268acef"
+   }
+  },
+  "RT-DETR-L_wireless_table_cell_det": {
+   "inference.json": {
+    "size": 1081363,
+    "sha256": "abea237f1e53d3dc3bf7ea1321dfebe78552a6070e567dfc94028b622fd575e8"
+   },
+   "inference.pdiparams": {
+    "size": 128841073,
+    "sha256": "c0f8c9ea07be8916ece73a8acf807bd21aed3ef11969b319c2dccb2406774c34"
+   },
+   "inference.yml": {
+    "size": 1633,
+    "sha256": "f2d0f00ea42aacc162f72a35cf54330e392a7d669e9a1b43896d3bd77a512621"
+   }
+  },
+  "SLANet_plus": {
+   "inference.json": {
+    "size": 315660,
+    "sha256": "aba91cd956f4a1648b0f89df94c3cf8acaa066b47e2b689d109843b40d8545a2"
+   },
+   "inference.pdiparams": {
+    "size": 7666515,
+    "sha256": "012986b0e2bfe90410618bfb4b7cf4fcb6c978caefd84c63c2934f8387b09ab8"
+   },
+   "inference.yml": {
+    "size": 2035,
+    "sha256": "8a6372d3269a6f112fe13a2da7952a84da6e112c10a3146cbb43de5bd01d19fa"
+   }
+  },
+  "SLANeXt_wired": {
+   "inference.json": {
+    "size": 959302,
+    "sha256": "5b872f08e74f628ca1db8405db147e82e6e0c7cb358e101fd01cdafc946632d8"
+   },
+   "inference.pdiparams": {
+    "size": 364771513,
+    "sha256": "ff0362a30f707fa7d27d8453c4396b992fca287377a42d01515bca6eeb3908f5"
+   },
+   "inference.yml": {
+    "size": 2066,
+    "sha256": "abbbd1b4dc6b1a2e9cd34c035514da53a1a6b1ec267292b0b8802025650a33bf"
+   }
+  }
+ }
+}

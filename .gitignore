@@ -1,0 +1,25 @@
+# Compilation et installateur construits
+native/target/
+native/installer/sortie/
+
+# Binaires d'autres auteurs, copiés à part (voir README)
+native/runtime/
+native/installer/nsis/
+
+# Données et secrets : jamais dans Git
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.bin
+API.txt
+.quicknote-data*/
+uploads/
+
+# Divers
+*.log
+*.ppm
+.vs/
+.vscode/
+.idea/
