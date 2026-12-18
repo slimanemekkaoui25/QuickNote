@@ -9,6 +9,7 @@ use crate::icons::Icon;
 use crate::look;
 use crate::rich::{Paragraph, Setting, lay, spoken};
 use crate::session::{Exit, segments};
+use crate::written::score;
 
 /// The first tag of the entries, one after the other.
 const ENTRY: u32 = 1000;
@@ -45,7 +46,9 @@ impl Entry {
 pub struct Results {
     title: String,
     sentence: &'static str,
+    /// Questions, with choices or written, rather than cards.
     quiz: bool,
+    written: bool,
     lines: Vec<Line>,
     /// The width and scale the entries are laid out for.
     made_for: (f32, f32),
@@ -54,7 +57,8 @@ pub struct Results {
 
 impl Results {
     pub fn new(session: &Session, lines: Vec<Line>) -> Results {
-        let quiz = session.kind == "quiz";
+        let written = session.kind == "written";
+        let quiz = written || session.kind == "quiz";
         let good = lines.iter().filter(|line| line.good).count();
         let what = match (quiz, good > 1) {
             (true, true) => "bonnes réponses",
@@ -62,8 +66,12 @@ impl Results {
             (false, true) => "cartes acquises",
             (false, false) => "carte acquise",
         };
-        let title = format!("{good} {what} sur {}", lines.len());
-        Results { title, sentence: sentence(session), quiz, lines, made_for: (0.0, 0.0), entries: Vec::new() }
+        let title = match written {
+            true => score(session.score.correct, session.score.total),
+            false => format!("{good} {what} sur {}", lines.len()),
+        };
+        let sentence = sentence(session);
+        Results { title, sentence, quiz, written, lines, made_for: (0.0, 0.0), entries: Vec::new() }
     }
 
     fn label(&self) -> f32 {
@@ -89,7 +97,10 @@ impl Results {
             let answers = laid.by_ref().take(line.answers.len()).collect();
             let mut words = format!("{name} {} : {}", i + 1, spoken(&line.question));
             for (label, text, _) in &line.answers {
-                words += &format!(". {label} : {}", spoken(text));
+                words += &match label.is_empty() {
+                    true => format!(", {}", spoken(text)),
+                    false => format!(". {label} : {}", spoken(text)),
+                };
             }
             self.entries.push(Entry { question, answers, spoken: words });
         }
@@ -140,9 +151,11 @@ impl Results {
         if !self.quiz || missed == 0 {
             return controls::button(ui, "Recommencer", Icon::Play, Look::Filled).then_some(Exit::Restart);
         }
-        let label: String = match missed {
-            1 => "Revoir mon erreur".into(),
-            _ => format!("Revoir mes {missed} erreurs"),
+        let label: String = match (self.written, missed) {
+            (false, 1) => "Revoir mon erreur".into(),
+            (false, _) => format!("Revoir mes {missed} erreurs"),
+            (true, 1) => "Réécrire ma réponse incomplète".into(),
+            (true, _) => format!("Réécrire mes {missed} réponses incomplètes"),
         };
         let mistakes = controls::button(ui, &label, Icon::Play, Look::Filled);
         let restart = controls::press(ui, "Recommencer", None, Look::Outlined).clicked();
@@ -177,6 +190,16 @@ fn sentence(session: &Session) -> &'static str {
         return "";
     }
     match (assessment.outcome.evidence_type.as_str(), assessment.outcome.band.as_str()) {
+        (_, "needs-support") if session.kind == "written" => {
+            "Relis d'abord ce qui manquait, puis réécris tes réponses sans regarder le cours."
+        }
+        (_, "developing") if session.kind == "written" => {
+            "Une bonne partie y est. Réécris les réponses incomplètes pour retrouver ce qui manque."
+        }
+        (_, "secure") if session.kind == "written" => {
+            "Tu sais l'expliquer avec tes mots. Ces questions reviendront plus tard, pour vérifier que \
+             ça tient."
+        }
         ("exposure-only", _) => {
             "Les cartes ont été parcourues. Un QCM court permettra maintenant de vérifier ce que tu \
              peux rappeler sans aide."

@@ -327,6 +327,8 @@ pub struct Plays {
     pub asked: Mutex<Vec<String>>,
     /// What its questions are about, when not derivatives.
     pub about: Mutex<String>,
+    /// What it answers word for word, when not questions of its own.
+    pub replies: Mutex<String>,
 }
 
 impl Ai {
@@ -385,8 +387,13 @@ impl Plays {
                 asked.len()
             };
             std::thread::sleep(Duration::from_millis(self.slow.load(Ordering::SeqCst)));
+            let reply = self.replies.lock().unwrap().clone();
             match self.fails.load(Ordering::SeqCst) {
                 true => (500, json!({ "error": "panne factice" })),
+                false if !reply.is_empty() => {
+                    let message = json!({ "role": "assistant", "content": reply });
+                    (200, json!({ "model": "factice", "message": message, "done": true }))
+                }
                 false => (200, written(call, body.contains("correctChoiceId"), &self.about.lock().unwrap())),
             }
         } else if first.starts_with("GET /api/tags ") {

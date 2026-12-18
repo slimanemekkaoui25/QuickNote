@@ -23,6 +23,8 @@ d'un navigateur, ni de Node, ni d'Electron.
   à la demande depuis Paramètres.
 - **Quiz, flashcards et marathon**, créés à partir d'un cours. Les cartes reviennent au bon moment
   (algorithme FSRS).
+- **Questions écrites** : la réponse, écrite avec ses mots, est comparée au cours par l'IA, point par
+  point et passage à l'appui. L'élève garde le dernier mot.
 - **Rappels de révision** et un écran d'accueil qui dit quoi revoir aujourd'hui.
 - **Fournisseurs d'IA** : Gemini, OpenAI, OpenCode, NVIDIA NIM ou Ollama en local. Les clés sont
   chiffrées avec la protection de Windows.

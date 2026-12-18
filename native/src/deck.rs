@@ -128,6 +128,11 @@ impl Deck {
         self.document.artifact_type.as_deref() == Some("quiz")
     }
 
+    /// Whether its questions are answered in writing.
+    fn written(&self) -> bool {
+        self.document.artifact_type.as_deref() == Some("written")
+    }
+
     pub fn loaded(&self) -> bool {
         self.content.is_some()
     }
@@ -180,6 +185,8 @@ impl Deck {
                         let some = matches!(&self.content, Some(Ok(content)) if !content.cards.is_empty());
                         let label =
                             if self.quiz() { "Modifier les questions" } else { "Modifier les cartes" };
+                        // The points of a written question come with their place in the course.
+                        let some = some && !self.written();
                         if some && !self.opening && controls::button(ui, label, Icon::Pen, Look::Outlined) {
                             self.edit();
                             ui.request_repaint();
@@ -212,7 +219,11 @@ impl Deck {
     fn body(&mut self, ui: &mut Ui<'_>, ocean: &Ocean, animations: bool) -> Option<Choice> {
         let content = match &self.content {
             None => {
-                let what = if self.quiz() { "Chargement du QCM…" } else { "Chargement des cartes…" };
+                let what = match (self.quiz(), self.written()) {
+                    (true, _) => "Chargement du QCM…",
+                    (_, true) => "Chargement des questions…",
+                    _ => "Chargement des cartes…",
+                };
                 let width = controls::column_width(ui);
                 ui.column().w_fill().pt(40).children(|ui| crate::skeleton::text(ui, width, 8, what));
                 return None;
@@ -236,15 +247,19 @@ impl Deck {
             choice = Some(Choice::Play(Strategy::Resume));
         }
         let again = resumable.is_some() || content.sessions.items.iter().any(|s| s.status == "completed");
-        let quiz = self.quiz();
-        if !quiz {
+        let (quiz, written) = (self.quiz(), self.written());
+        if !quiz && !written {
             self.prepare(&content, ui.scale_factor(), ocean);
         }
         if self.start(ui, content.cards.len(), again, resumable.is_none(), animations) {
             choice = Some(Choice::Play(Strategy::Restart));
         }
         controls::group(ui, "Réglages");
-        let shuffle = if quiz { "Mélanger les questions et les réponses" } else { "Mélanger les cartes" };
+        let shuffle = match (quiz, written) {
+            (true, _) => "Mélanger les questions et les réponses",
+            (_, true) => "Mélanger les questions",
+            _ => "Mélanger les cartes",
+        };
         let (_, setting) = ui.row().w_fill().h(72).children_with_response(|ui| {
             ui.text(shuffle).text_size(16);
             ui.spacer();
@@ -259,14 +274,15 @@ impl Deck {
         if setting.clicked() {
             self.shuffle = !self.shuffle;
         }
-        let note = if quiz { "Les questions, puis le corrigé" } else { "Chaque carte avec sa réponse" };
+        let asked = quiz || written;
+        let note = if asked { "Les questions, puis le corrigé" } else { "Chaque carte avec sa réponse" };
         let (save, _) = controls::line(ui, "Enregistrer en PDF", note, |ui| {
             controls::press(ui, "Créer le PDF", None, Look::Small).clicked()
         });
         if save {
             ask_paper(ui, &self.document);
         }
-        attempts(ui, &content.sessions.items, quiz);
+        attempts(ui, &content.sessions.items);
         if self.opening {
             return None;
         }
@@ -277,8 +293,14 @@ impl Deck {
     /// The panel that starts the deck over, with its cards fanned out.
     fn start(&mut self, ui: &mut Ui<'_>, count: usize, again: bool, main: bool, animations: bool) -> bool {
         let mut started = false;
-        let (quiz, plural) = (self.quiz(), if count > 1 { "s" } else { "" });
-        let (mode, title, how) = if quiz {
+        let (quiz, plural) = (self.quiz() || self.written(), if count > 1 { "s" } else { "" });
+        let (mode, title, how) = if self.written() {
+            (
+                "Mode réponse écrite",
+                format!("{count} question{plural} à expliquer avec tes mots"),
+                "L'IA compare ta réponse à ton cours et montre ce qui manque. Le dernier mot est pour toi.",
+            )
+        } else if quiz {
             (
                 "Mode QCM",
                 format!("{count} question{plural} pour vérifier tes acquis"),
@@ -371,11 +393,13 @@ impl Deck {
 
 /// The session left unfinished: the one thing to do next.
 fn resume(ui: &mut Ui<'_>, session: &Session) -> bool {
-    let quiz = session.kind == "quiz";
+    let written = session.kind == "written";
+    let quiz = written || session.kind == "quiz";
     let mark = |id: &String| {
         if quiz {
             let answer = session.state.answers.get(id).filter(|answer| answer.validated)?;
-            return Some(if answer.correct { look::GOOD } else { look::BAD });
+            let missed = if written { look::UNSURE } else { look::BAD };
+            return Some(if answer.correct { look::GOOD } else { missed });
         }
         session.state.ratings.get(id).map(|rating| rating.color())
     };
@@ -387,6 +411,10 @@ fn resume(ui: &mut Ui<'_>, session: &Session) -> bool {
     let title = format!("Reprendre à la {what} {}", session.state.current_index + 1);
     let detail = match (quiz, done) {
         (true, 0) => "Aucune question corrigée pour l'instant".into(),
+        (true, _) if written => {
+            let points = crate::controls::many(session.score.correct, "point trouvé");
+            format!("{points}, tes réponses sont enregistrées")
+        }
         (true, _) => format!("{good} juste{plural} sur {done}, tes réponses sont enregistrées"),
         _ => format!("{good} carte{plural} acquise{plural} sur {done}, ta progression est enregistrée"),
     };
@@ -397,7 +425,7 @@ fn resume(ui: &mut Ui<'_>, session: &Session) -> bool {
 }
 
 /// The last five sessions played to the end.
-fn attempts(ui: &mut Ui<'_>, sessions: &[Session], quiz: bool) {
+fn attempts(ui: &mut Ui<'_>, sessions: &[Session]) {
     let completed: Vec<_> = sessions.iter().filter(|s| s.status == "completed").take(5).collect();
     if completed.is_empty() {
         return;
@@ -409,7 +437,11 @@ fn attempts(ui: &mut Ui<'_>, sessions: &[Session], quiz: bool) {
         ui.column().w_fill().children(|ui| {
             ui.row().w_fill().h(68).children(|ui| {
                 ui.column().gap(2).children(|ui| {
-                    let what = if quiz { "bonnes réponses" } else { "cartes acquises" };
+                    let what = match session.kind.as_str() {
+                        "quiz" => "bonnes réponses",
+                        "written" => "points trouvés",
+                        _ => "cartes acquises",
+                    };
                     ui.text(format_args!("{known}/{total} {what}")).text_size(16);
                     ui.text(local_date(session.completed_at.as_deref().unwrap_or(&session.updated_at)))
                         .muted()

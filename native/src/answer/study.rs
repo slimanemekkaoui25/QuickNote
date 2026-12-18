@@ -10,10 +10,10 @@ use crate::search::evidence::{as_documents, validated};
 use crate::search::meaning::Meaning;
 use crate::search::{self, Asked, Control};
 use crate::store::loose::{list, pattern, text, trim};
-use crate::store::{Made, Store};
+use crate::store::{Course, Made, Piece, Store, content, learnt};
 use crate::talk::Failure;
 use crate::tutor::{self, Turn, intent, manner_told, policy_told};
-use crate::writing::{self, Work, subject};
+use crate::writing::{self, Work, Written, essays, subject};
 
 /// What a marathon asks for, as the server reads it.
 struct Marathon {
@@ -170,7 +170,21 @@ pub fn batch(
     }))
 }
 
-/// A quiz or cards made from one course, kept with the others: the document kept, as the courses
+/// Written questions on a course, from all of it and not only what was found for its name.
+fn essays_on(model: &Model, course: &Course, work: &Work, stop: &Stop) -> Result<Written, Failure> {
+    fn part(piece: &Piece) -> essays::Part<'_> {
+        essays::Part { page: piece.page, text: &piece.text }
+    }
+    let mut parts: Vec<essays::Part> = course.pieces.iter().map(part).collect();
+    if parts.is_empty() {
+        parts.push(essays::Part { page: None, text: &course.text });
+    }
+    let items = essays::questions(model, (work.topic, work.subject, work.manner), &parts, stop)?;
+    let learning = sure(content(&json!({ "kind": "written", "items": items })))?;
+    Ok(Written { markdown: learnt(&learning), items, learning, ..Written::default() })
+}
+
+/// Questions or cards made from one course, kept with the others: the document kept, as the courses
 /// show it.
 pub fn derive(
     store: &Store,
@@ -180,7 +194,7 @@ pub fn derive(
     asked: &Value,
 ) -> Result<Value, Failure> {
     let format = trim(&text(&asked["format"])).to_lowercase();
-    if !["quiz", "flashcards"].contains(&format.as_str()) {
+    if !["quiz", "flashcards", "written"].contains(&format.as_str()) {
         return Err(refused("INVALID_DERIVATIVE_FORMAT", 400, "Format de génération invalide."));
     }
     let count = match asked["count"].as_f64().filter(|count| count.is_finite()) {
@@ -223,7 +237,9 @@ pub fn derive(
     };
     let found = sure(search::by_words(store, std::slice::from_ref(&course), &looked))?;
     let said = format!("{format} sur {topic}");
-    let intent = sure(intent::chosen(&format))?;
+    // Written questions are planned as those of a quiz: what to work on, and how to say it.
+    let asked_for = if format == "written" { "quiz" } else { &format };
+    let intent = sure(intent::chosen(asked_for))?;
     let at = instant();
     let planned = known.clone().unwrap_or_else(|| "Revision".into());
     let turn = Turn {
@@ -235,7 +251,7 @@ pub fn derive(
         profile: &profile,
         history: &[],
         practice: tutor::practice::Wish {
-            kind: Some(format.clone()),
+            kind: Some(asked_for.to_string()),
             difficulty: None,
             count: Some(count),
             grounded: true,
@@ -257,7 +273,10 @@ pub fn derive(
         courses: &found.whole,
         documents: as_documents(&found.packet).len(),
     };
-    let written = writing::exercises(model, &work, (practice, &[]), stop, &at)?;
+    let written = match format.as_str() {
+        "written" => essays_on(model, &course, &work, stop)?,
+        _ => writing::exercises(model, &work, (practice, &[]), stop, &at)?,
+    };
 
     let mut proposed: Vec<Value> = list(&found.packet["sourceRefs"]).to_vec();
     proposed.extend(written.items.iter().flat_map(|item| list(&item["sourceRefs"]).to_vec()));
@@ -287,7 +306,12 @@ pub fn derive(
         "" => "Cours".to_string(),
         named => named.to_string(),
     };
-    let title = format!("{} - {name}", if format == "flashcards" { "Flashcards" } else { "QCM" });
+    let called = match format.as_str() {
+        "flashcards" => "Flashcards",
+        "written" => "Questions écrites",
+        _ => "QCM",
+    };
+    let title = format!("{called} - {name}");
     let made = Made {
         kind: &format,
         title: &title,

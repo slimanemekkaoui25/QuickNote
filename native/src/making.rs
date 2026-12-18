@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use cpui::{Rect, Ui};
 
+use crate::api::Kind;
 use crate::controls;
 use crate::look;
 
@@ -53,13 +54,18 @@ const RIGHT: [usize; QUESTIONS] = [1, 3, 0, 2];
 const LENGTHS: [f32; QUESTIONS] = [0.78, 0.62, 0.86, 0.7];
 
 /// The drawing, moving when `moving`.
-pub fn drawing(ui: &mut Ui<'_>, quiz: bool, since: Instant, moving: bool) {
+pub fn drawing(ui: &mut Ui<'_>, kind: Kind, since: Instant, moving: bool) {
     let (w, h) = SHEET;
+    let quiz = kind != Kind::Flashcards;
     let cycle = if quiz { QUIZ } else { CARD };
     let t = moment(since, moving, cycle);
     let shown = 1.0 - grown(t, cycle - FADE, FADE);
     ui.canvas(w, h)
-        .aria_label(if quiz { "Un QCM en train de s'écrire" } else { "Des cartes en train de s'écrire" })
+        .aria_label(match kind {
+            Kind::Quiz => "Un QCM en train de s'écrire",
+            Kind::Written => "Des questions en train de s'écrire",
+            Kind::Flashcards => "Des cartes en train de s'écrire",
+        })
         .paint(|p| {
             let ink = look::CREAM.alpha(0.58 * shown);
             let faint = look::SOFT.alpha(0.55 * shown);
@@ -74,6 +80,15 @@ pub fn drawing(ui: &mut Ui<'_>, quiz: bool, since: Instant, moving: bool) {
                     let line = room * length * grown(t, begin, LINE);
                     if line > 0.5 {
                         p.rounded(Rect::new(24.0, y, line, 6.0), 3.0, ink);
+                    }
+                    if kind == Kind::Written {
+                        // The lines to answer on.
+                        for c in 0..2 {
+                            let line = room * grown(t, begin + LINE + c as u64 * CHOICE * 2, 300);
+                            let rule = Rect::new(24.0, y + 16.0 + c as f32 * 9.0, line, 1.0);
+                            p.rect(rule, faint.alpha(0.4 * shown));
+                        }
+                        continue;
                     }
                     let marked = QUESTIONS as u64 * QUESTION + i as u64 * MARK;
                     for c in 0..4 {

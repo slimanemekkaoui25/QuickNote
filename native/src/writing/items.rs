@@ -118,7 +118,8 @@ fn words(said: &str) -> Vec<String> {
     words.map(String::from).collect()
 }
 
-fn payload(said: &str) -> Value {
+/// What an AI answered in JSON, whatever it put around it.
+pub(super) fn payload(said: &str) -> Value {
     let said = crate::store::loose::trim(said);
     let said = pattern!(r"(?i)^```(?:json|markdown)?\s*").replace(said, "");
     let said = pattern!(r"\s*```$").replace(&said, "");

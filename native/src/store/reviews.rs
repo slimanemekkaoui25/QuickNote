@@ -173,6 +173,14 @@ fn tonight(now: &Zoned) -> String {
 /// A right answer counts as known, a wrong one as forgotten.
 fn grade(payload: &Value, quiz: bool) -> Option<Grade> {
     if quiz {
+        // Most of what a written answer was expected to say, not all of it.
+        let points = &payload["points"];
+        if let (Some(found), Some(total)) = (points["found"].as_u64(), points["total"].as_u64())
+            && found < total
+            && found * 2 > total
+        {
+            return Some(Grade::Hard);
+        }
         return payload["correct"].as_bool().map(|right| if right { Grade::Good } else { Grade::Again });
     }
     match payload["rating"].as_str()? {

@@ -11,11 +11,23 @@ use crate::api::Rating;
 
 /// What was just done in a session.
 pub enum Fact {
-    Answered { correct: bool, chosen: String },
+    Answered {
+        correct: bool,
+        chosen: String,
+    },
+    /// In writing: how many of the points expected were said, and whether the student had a say in it.
+    Written {
+        found: usize,
+        points: usize,
+        own: bool,
+    },
     Revealed,
     Rated(Rating),
     Finished,
 }
+
+/// How much a correction the student had a say in is worth, of one they had none in.
+const OWN_WORD: f64 = 0.7;
 
 /// The session it was done in, as it is after it.
 pub struct Practice<'p> {
@@ -98,6 +110,18 @@ impl Store {
                     "correctChoiceId": item["correctChoiceId"],
                 }),
             ),
+            // Counted with the questions of a quiz: it is one too, without its choices.
+            Fact::Written { found, points, .. } => (
+                "practice.quiz.answered",
+                format!("quiz:{id}:answered"),
+                json!({
+                    "kind": "quiz",
+                    "format": "written",
+                    "action": "validate",
+                    "correct": found == points,
+                    "points": { "found": found, "total": points },
+                }),
+            ),
             Fact::Revealed => (
                 "practice.flashcard.revealed",
                 format!("flashcard:{id}:revealed"),
@@ -131,7 +155,9 @@ impl Store {
         payload["contentVersion"] = json!(practice.version);
         payload["strategy"] = json!(practice.strategy);
         payload["sessionRevision"] = json!(revision);
-        payload["evidenceQuality"] = number(practice.quality);
+        // One's own word says less than a correction.
+        let own = matches!(fact, Fact::Written { own: true, .. });
+        payload["evidenceQuality"] = number(if own { practice.quality * OWN_WORD } else { practice.quality });
         payload["target"] = target.clone();
         let evidence = json!([{
             "type": "study-session",

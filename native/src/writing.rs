@@ -1,6 +1,7 @@
 //! Has an AI write what is learnt from: questions, cards, exercises, sheets and short courses. What
 //! it writes is read here, and what cannot be used is asked for again, or refused.
 
+pub mod essays;
 pub mod items;
 pub mod prompts;
 pub mod subject;

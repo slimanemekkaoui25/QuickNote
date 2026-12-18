@@ -323,6 +323,8 @@ pub fn filled(mut document: Value) -> Value {
         }
     } else if content.is_none() && document["artifactType"] == "quiz" {
         warning = "Ancien format : ce QCM reste disponible en lecture seule.".into();
+    } else if content.is_none() && document["artifactType"] == "written" {
+        warning = "Ces questions écrites restent disponibles en lecture seule.".into();
     }
     let counts = [&document["pageCount"], &json!(pages.len()), &document["ocrQuality"]["pageCount"]];
     let count = counts.into_iter().find(|count| truthy(count)).and_then(amount).unwrap_or_default();

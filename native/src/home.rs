@@ -209,7 +209,8 @@ fn proposal(today: &Today) -> (String, String, Goal) {
     }
     if let Some(document) = &today.document {
         let title = format!("Réviser {}", display_name(&document.name));
-        let what = if document.artifact_type.as_deref() == Some("quiz") { "question" } else { "carte" };
+        let asks = matches!(document.artifact_type.as_deref(), Some("quiz" | "written"));
+        let what = if asks { "question" } else { "carte" };
         let detail = format!("{} pour vérifier tes acquis", many(document.learning_item_count, what));
         return (title, detail, Goal::Deck(document.clone()));
     }

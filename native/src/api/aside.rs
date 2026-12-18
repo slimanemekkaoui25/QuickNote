@@ -11,7 +11,7 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Document, Foreman, GLANCE, Provider, Trouble};
+use super::{Document, Foreman, GLANCE, Item, Mark, Provider, Trouble};
 use crate::ai::Model;
 use crate::ai::wire::Stop;
 use crate::answer::{Means, answer, batch, derive};
@@ -19,6 +19,7 @@ use crate::reading::{Progress, Stage};
 use crate::search::meaning::Meaning;
 use crate::store::{Store, chat_name};
 use crate::talk::{Failure, Message, Speech, Word};
+use crate::writing::essays::judged;
 
 /// Where Ollama is when nothing else is said.
 const OLLAMA: &str = "http://localhost:11434";
@@ -168,6 +169,12 @@ impl Aside {
         Ok(done["items"].as_array().cloned().unwrap_or_default())
     }
 
+    /// What became of each point expected in a written answer.
+    pub(super) fn correct(&self, item: &Item, text: &str, stop: &Stop) -> Result<Vec<Mark>, Trouble> {
+        let model = self.model(&self.store()?)?;
+        Ok(judged(&model, item, text, stop)?)
+    }
+
     /// Makes questions or cards of a course, and tells how far it is under this ticket.
     pub(super) fn derive(&self, ticket: u64, document: &str, format: &str) {
         let closing = self.foreman.closing.clone();
@@ -185,6 +192,7 @@ impl Aside {
         }
         let message = match format {
             "flashcards" => "Création des flashcards depuis le cours.",
+            "written" => "Création des questions écrites depuis le cours.",
             _ => "Création du QCM depuis le cours.",
         };
         say(Stage::Going(String::new(), Progress { message: Some(message.into()), ..Progress::default() }));

@@ -680,6 +680,7 @@ impl Reader {
         part(ui, "S'entraîner sur ce cours", "QuickNote n'utilise que ce document pour écrire les questions");
         for (kind, name, what) in [
             (Kind::Quiz, "Un QCM", "4 questions, corrigées et expliquées"),
+            (Kind::Written, "Des questions écrites", "4 questions où tu réponds avec tes mots"),
             (Kind::Flashcards, "Des flashcards", "8 cartes à retenir"),
         ] {
             let work = works::derive(&self.document.id, kind);
@@ -747,23 +748,25 @@ impl Reader {
             }
             _ => {}
         }
-        let (quiz, since) = (making.kind == Kind::Quiz, making.since);
+        let (kind, since) = (making.kind, making.since);
         let failed = match &task.state {
             State::Failed(trouble) => Some(trouble.text.clone()),
             _ => None,
         };
-        let (title, what) = match (quiz, failed.is_some()) {
-            (true, false) => ("Ton QCM s'écrit", "4 questions, corrigées et expliquées"),
-            (false, false) => ("Tes flashcards s'écrivent", "8 cartes à retenir"),
-            (true, true) => ("Le QCM n'a pas pu être écrit", ""),
-            (false, true) => ("Les flashcards n'ont pas pu être écrites", ""),
+        let (title, what) = match (kind, failed.is_some()) {
+            (Kind::Quiz, false) => ("Ton QCM s'écrit", "4 questions, corrigées et expliquées"),
+            (Kind::Written, false) => ("Tes questions s'écrivent", "4 questions où tu réponds avec tes mots"),
+            (Kind::Flashcards, false) => ("Tes flashcards s'écrivent", "8 cartes à retenir"),
+            (Kind::Quiz, true) => ("Le QCM n'a pas pu être écrit", ""),
+            (Kind::Written, true) => ("Les questions n'ont pas pu être écrites", ""),
+            (Kind::Flashcards, true) => ("Les flashcards n'ont pas pu être écrites", ""),
         };
         let name = display_name(&self.document.name).to_string();
         let (mut back, mut stop, mut again) = (false, false, false);
         controls::centered(ui, |ui| {
             ui.column().w_fill().items_center().children(|ui| {
                 if failed.is_none() {
-                    ui.column().pb(44).children(|ui| making::drawing(ui, quiz, since, animations));
+                    ui.column().pb(44).children(|ui| making::drawing(ui, kind, since, animations));
                 }
                 let heading = ui.text(title).font(look::display()).aria_role(Role::Heading);
                 heading.text_size(44).line_height(52);
@@ -1123,7 +1126,7 @@ pub fn sheet(ui: &mut Ui<'_>, scans: &Scans, page: u32, (width, height): (f32, f
 /// Whether its text can be written: a deck has its own questions, a file needs its pages.
 fn editable(reading: &Reading) -> bool {
     match reading.written() {
-        true => !matches!(reading.document.artifact_type.as_deref(), Some("flashcards" | "quiz")),
+        true => !matches!(reading.document.artifact_type.as_deref(), Some("flashcards" | "quiz" | "written")),
         false => !reading.sheets.is_empty(),
     }
 }

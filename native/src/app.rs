@@ -26,6 +26,7 @@ use crate::settings::{Category, Settings};
 use crate::study::Study;
 use crate::tray::{Signal, Tray};
 use crate::works::{News, Works};
+use crate::written::Written;
 
 const SEA: u32 = 0;
 
@@ -177,6 +178,13 @@ impl QuickNote {
         }
     }
 
+    pub fn written(&mut self) -> Option<&mut Written> {
+        match &mut self.screen {
+            Screen::Study(Play::Written(written), _) => Some(written),
+            _ => None,
+        }
+    }
+
     pub fn ask(&self, ask: Ask) {
         if let Some(desk) = &self.desk {
             desk.ask(ask);
@@ -194,6 +202,7 @@ impl QuickNote {
                 desk.give_up(ticket);
             }
         }
+        self.send_written();
         // The home last: it tells what the others have just changed.
         let asks = [
             self.courses.take_asks(),
@@ -207,6 +216,30 @@ impl QuickNote {
         ];
         for ask in asks.into_iter().flatten() {
             self.ask(ask);
+        }
+    }
+
+    /// Sends the answer being written, and has the AI read it or stop reading it.
+    fn send_written(&mut self) {
+        let Screen::Study(Play::Written(written), _) = &mut self.screen else { return };
+        let session = written.session().id.clone();
+        let (actions, stopped) = (written.take_actions(), written.take_stopped());
+        let asks = written.take_asks();
+        if let (Some(ticket), Some(desk)) = (stopped, &self.desk) {
+            desk.stop_correcting(ticket);
+        }
+        for action in actions {
+            self.ask(Ask::Act { session: session.clone(), action });
+        }
+        for ask in asks {
+            self.ask(ask);
+        }
+    }
+
+    /// Nobody writes any more: what is on the sheet is kept.
+    fn leave_written(&mut self) {
+        if let Some(written) = self.written() {
+            written.leave();
         }
     }
 
@@ -313,6 +346,7 @@ impl QuickNote {
             return false;
         }
         self.marathon.stop();
+        self.leave_written();
         self.send();
         self.hiding = true;
         true
@@ -451,6 +485,11 @@ impl QuickNote {
                     }
                 }
                 Event::Opened(document, answer) => self.opened(&document, answer),
+                Event::Corrected(ticket, answer) => {
+                    if let Some(written) = self.written() {
+                        written.heard(ticket, answer);
+                    }
+                }
                 Event::Acted(action, session, answer) => {
                     if let Screen::Study(study, _) = &mut self.screen
                         && study.session().id == session
@@ -852,6 +891,10 @@ impl QuickNote {
         let animations = self.switches().animations;
         let (Screen::Study(study, deck), Some(ocean)) = (&mut self.screen, &self.ocean) else { return };
         let (exit, origin) = (study.show(ui, ocean, animations), deck.origin);
+        if matches!(study, Play::Written(_)) {
+            self.send_written();
+        }
+        let (Screen::Study(study, deck), Some(_)) = (&mut self.screen, &self.ocean) else { return };
         let (session, document, shuffle) =
             (study.session().id.clone(), deck.document.id.clone(), deck.shuffle);
         for action in study.take_actions() {
@@ -1092,7 +1135,7 @@ impl App for QuickNote {
     }
 
     fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
-        let (light, room) = (self.light(), self.room);
+        let (light, room, animations) = (self.light(), self.room, self.switches().animations);
         let Some(ocean) = &mut self.ocean else { return };
         match (&mut self.screen, tag) {
             (_, SEA) => {
@@ -1102,7 +1145,7 @@ impl App for QuickNote {
             (_, tag) if blur::GLASS.contains(&tag) => self.blur.paint(tag, frame),
             (_, crate::newer::WATER) => crate::newer::paint(frame, rect),
             (Screen::Deck(deck), _) => deck.paint(tag, frame, rect),
-            (Screen::Study(study, _), _) => study.paint(tag, frame, rect, ocean),
+            (Screen::Study(study, _), _) => study.paint(tag, frame, rect, ocean, animations),
             (Screen::Marathon, _) => self.marathon.paint(tag, frame, rect, ocean),
             (Screen::Chat, _) => self.chat.paint(tag, frame, rect, room),
             (Screen::Reader, _) => {
@@ -1120,6 +1163,7 @@ impl Drop for QuickNote {
     fn drop(&mut self) {
         self.tray = None;
         self.marathon.stop();
+        self.leave_written();
         self.corrections.flush();
         self.send();
     }

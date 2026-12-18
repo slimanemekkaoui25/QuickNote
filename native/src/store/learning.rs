@@ -7,13 +7,16 @@ use serde_json::{Value, json};
 use super::loose::{cut, space, text};
 use super::{Kept, refused};
 
+/// How many points a written answer may be expected to say.
+pub const POINTS: usize = 8;
+
 /// How many are checked at once, and how many a document holds.
 pub const MOST: usize = 40;
 
 /// What a document holds to practise with.
 pub fn content(value: &Value) -> Kept<Value> {
     let kind = tidy(&value["kind"], 30).to_lowercase();
-    if kind != "quiz" && kind != "flashcards" {
+    if !["quiz", "flashcards", "written"].contains(&kind.as_str()) {
         return Err(invalid("Type de support interactif invalide."));
     }
     let items = value["items"].as_array().map_or(&[][..], Vec::as_slice);
@@ -24,7 +27,11 @@ pub fn content(value: &Value) -> Kept<Value> {
 }
 
 pub fn checked(kind: &str, items: &[Value]) -> Kept<Vec<Value>> {
-    let one = |(i, item)| if kind == "quiz" { question(item, i) } else { card(item, i) };
+    let one = |(i, item)| match kind {
+        "quiz" => question(item, i),
+        "written" => open(item, i),
+        _ => card(item, i),
+    };
     let items = items.iter().enumerate().map(one).collect::<Kept<Vec<_>>>()?;
     match different(items.iter().map(|item| item["id"].clone())) {
         true => Ok(items),
@@ -69,6 +76,37 @@ fn question(item: &Value, at: usize) -> Kept<Value> {
     Err(invalid(trouble))
 }
 
+/// A question answered in writing, with what its answer is expected to say.
+fn open(item: &Value, at: usize) -> Kept<Value> {
+    let asked = tidy(&item["question"], 1200);
+    let points = item["points"].as_array().map_or(&[][..], Vec::as_slice);
+    let point = |(i, point): (usize, &Value)| {
+        json!({
+            "id": name(&point["id"], format!("p{}", i + 1)),
+            "text": tidy(&point["text"], 400),
+            "quote": tidy(&point["quote"], 700),
+            "passage": tidy(&point["passage"], 1600),
+            "page": point["page"].as_u64().filter(|page| *page > 0),
+        })
+    };
+    let points: Vec<Value> = points.iter().enumerate().map(point).collect();
+    let trouble = if asked.is_empty() {
+        "Chaque question écrite doit contenir un énoncé."
+    } else if !(1..=POINTS).contains(&points.len()) || points.iter().any(|point| point["text"] == "") {
+        "Chaque question écrite doit contenir de 1 à 8 points attendus."
+    } else if !different(points.iter().map(|point| point["id"].clone())) {
+        "Les identifiants des points doivent être uniques."
+    } else {
+        return Ok(json!({
+            "id": name(&item["id"], format!("written:{}", at + 1)),
+            "question": asked,
+            "points": points,
+            "sourceRefs": sources(&item["sourceRefs"]),
+        }));
+    };
+    Err(invalid(trouble))
+}
+
 fn card(item: &Value, at: usize) -> Kept<Value> {
     // The first versions gave them the names of a question.
     let either = |field: &str, former: &str, most: usize| {
@@ -90,6 +128,9 @@ fn card(item: &Value, at: usize) -> Kept<Value> {
 /// What is written in the file of a support, from what it holds.
 pub fn written(content: &Value) -> String {
     let items = content["items"].as_array().map_or(&[][..], Vec::as_slice);
+    if content["kind"] == "written" {
+        return expected(items);
+    }
     let quiz = content["kind"] == "quiz";
     let said = |item: &Value, field: &str| text(&item[field]);
     let sources = |item: &Value| {
@@ -132,6 +173,26 @@ pub fn written(content: &Value) -> String {
             said(item, "explanation")
         )
     };
+    let answers = items.iter().enumerate().map(answer).collect::<Vec<_>>().join("\n\n");
+    format!("{asked}\n\n## Corrigé\n\n{answers}")
+}
+
+/// The written questions, then what their answers are expected to say.
+fn expected(items: &[Value]) -> String {
+    let question = |(at, item): (usize, &Value)| {
+        let mut lines = vec![format!("### Question {}", at + 1), text(&item["question"])];
+        let names = item["sourceRefs"].as_array().into_iter().flatten().map(text).collect::<Vec<_>>();
+        lines.extend((!names.is_empty()).then(|| format!("\n**Source** : {}", names.join(", "))));
+        lines.join("\n")
+    };
+    let answer = |(at, item): (usize, &Value)| {
+        let points = item["points"].as_array().into_iter().flatten().map(|point| {
+            let page = point["page"].as_u64().map(|page| format!(" (page {page})")).unwrap_or_default();
+            format!("- {}{page}", text(&point["text"]))
+        });
+        format!("### Question {}\n\n{}", at + 1, points.collect::<Vec<_>>().join("\n"))
+    };
+    let asked = items.iter().enumerate().map(question).collect::<Vec<_>>().join("\n\n---\n\n");
     let answers = items.iter().enumerate().map(answer).collect::<Vec<_>>().join("\n\n");
     format!("{asked}\n\n## Corrigé\n\n{answers}")
 }

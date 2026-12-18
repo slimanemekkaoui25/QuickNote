@@ -62,6 +62,7 @@ pub(crate) use notions::{alphabetical, among, plain, words};
 pub use reminders::Nudge;
 pub(crate) use reminders::contains as named;
 pub use rereading::Again;
+pub(crate) use sessions::LONGEST as LONGEST_ANSWER;
 pub use vectors::{Course, Filed, Piece};
 
 /// The shape of the tables this version knows. The server brings a folder to it when it starts.

@@ -172,6 +172,7 @@ fn readable(kind: Kind, items: &[Value]) -> Option<Vec<Item>> {
         let whole = match kind {
             Kind::Quiz => item.choices.iter().any(|choice| choice.id == item.correct_choice_id),
             Kind::Flashcards => !item.front.is_empty() && !item.back.is_empty(),
+            Kind::Written => false,
         };
         (whole && !item.id.is_empty()).then_some(item)
     };

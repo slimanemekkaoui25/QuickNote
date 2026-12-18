@@ -60,9 +60,10 @@ impl Document {
         course || self.generated_by_ai || self.source.as_deref() == Some("ai")
     }
 
-    /// Whether it is played rather than read: a deck of flashcards or a quiz.
+    /// Whether it is played rather than read: a deck of flashcards, a quiz or written questions.
     pub fn playable(&self) -> bool {
-        self.learning_interactive && matches!(self.artifact_type.as_deref(), Some("flashcards" | "quiz"))
+        self.learning_interactive
+            && matches!(self.artifact_type.as_deref(), Some("flashcards" | "quiz" | "written"))
     }
 }
 
@@ -182,7 +183,7 @@ pub enum Rating {
     Known,
 }
 
-/// A flashcard, or a question of a quiz: each leaves the fields of the other empty.
+/// A flashcard, a question of a quiz or a written one: each leaves the fields of the others empty.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Item {
@@ -194,7 +195,23 @@ pub struct Item {
     pub choices: Vec<Choice>,
     pub correct_choice_id: String,
     pub explanation: String,
+    /// What a written answer is expected to say.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<Point>,
     pub source_refs: Vec<String>,
+}
+
+/// One thing a written answer is expected to say, and where the course says it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Point {
+    pub id: String,
+    pub text: String,
+    /// Word for word what the course says.
+    pub quote: String,
+    /// The same with what is around it in the course.
+    pub passage: String,
+    pub page: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -217,6 +234,71 @@ pub struct Answered {
     pub selected_choice_id: String,
     pub validated: bool,
     pub correct: bool,
+    /// What was written, when there was no choice to take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub essay: Option<Essay>,
+}
+
+/// A written answer, and what became of each point expected in it once corrected.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Essay {
+    pub text: String,
+    pub marks: Vec<Mark>,
+    /// The points the student says were there after all.
+    pub claimed: Vec<String>,
+    pub judge: Judge,
+    /// Whether what it says of the student was noted: it does not change any more.
+    pub counted: bool,
+}
+
+impl Essay {
+    /// Whether that point counts as said.
+    pub fn has(&self, point: &str) -> bool {
+        let right = |mark: &Mark| mark.point == point && mark.verdict == Worth::Right;
+        self.claimed.iter().any(|claimed| claimed == point) || self.marks.iter().any(right)
+    }
+
+    /// How many points count as said.
+    pub fn found(&self, points: &[Point]) -> usize {
+        points.iter().filter(|point| self.has(&point.id)).count()
+    }
+}
+
+/// Who corrected a written answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Judge {
+    #[default]
+    Ai,
+    /// The student, with the course beside.
+    Student,
+    /// Nobody: there was nothing to correct.
+    Nobody,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Worth {
+    Right,
+    Unsure,
+    Wrong,
+    #[default]
+    Missed,
+}
+
+/// What became of a point expected in a written answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    pub point: String,
+    pub verdict: Worth,
+    /// The words of the answer it is about, as they were written.
+    pub extract: String,
+    /// What the course says instead of them.
+    pub word: String,
+    /// Why, in a sentence.
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -253,7 +335,7 @@ pub struct Assessment {
 #[serde(rename_all = "camelCase", default)]
 pub struct Session {
     pub id: String,
-    /// « flashcards » or « quiz ».
+    /// « flashcards », « quiz » or « written ».
     pub kind: String,
     pub document_id: String,
     pub status: String,
@@ -304,6 +386,14 @@ pub enum Action {
     Select(String),
     /// Corrects the choice taken, for good.
     Validate,
+    /// Keeps what is written so far.
+    Write(String),
+    /// Keeps the correction of what is written: one of something else is refused.
+    Correct(Essay),
+    /// Counts a point as said, or not any more.
+    Claim(String),
+    /// Back to what was written, to write it better.
+    Rewrite,
     Previous,
     Next,
     Finish,
@@ -315,6 +405,8 @@ pub enum Kind {
     #[default]
     Quiz,
     Flashcards,
+    /// Questions answered in writing, which a marathon does not ask.
+    Written,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -731,6 +823,8 @@ pub enum Ask {
         pages: Vec<Page>,
         version: u64,
     },
+    /// Has the AI compare an answer with the course, under a number of the window's.
+    Correct(u64, Box<Item>, String),
     /// The questions of a quiz or the cards of a deck, over that version of it.
     SaveCards {
         document: String,
@@ -861,6 +955,8 @@ pub enum Event {
     Deck(String, Answer<DeckContent>),
     Opened(String, Answer<Session>),
     Acted(Action, String, Answer<Session>),
+    /// What became of each point of the answer sent under that number.
+    Corrected(u64, Answer<Vec<Mark>>),
     Interface(Answer<Interface>),
     InterfaceSaved(Setting, Answer<Interface>),
     Reminders(Answer<Reminders>),
@@ -926,6 +1022,8 @@ struct Closing {
     unsaved: AtomicUsize,
     /// The last message whose answer nobody waits for: neither for the ones before.
     hushed: AtomicU64,
+    /// The last correction nobody waits for, neither for the ones before.
+    uncorrected: AtomicU64,
     /// The works nobody wants any more, until they are stopped.
     dropped: Mutex<HashSet<u64>>,
 }
@@ -961,7 +1059,7 @@ impl Ask {
             Ask::Say(..) | Ask::Keep(_) | Ask::Sources(..) => false,
             Ask::Create { .. } | Ask::Copy(..) | Ask::Export(..) | Ask::Paper { .. } => true,
             Ask::Read(_) | Ask::Versions(_) | Ask::Picture(_) | Ask::Work(..) | Ask::Works => false,
-            Ask::Quotes(..) => false,
+            Ask::Quotes(..) | Ask::Correct(..) => false,
             Ask::SaveText { .. } | Ask::SavePages { .. } | Ask::Bring { .. } => true,
             Ask::SaveCards { .. } => true,
             Ask::Jot { .. } | Ask::Judge { .. } | Ask::Reopen(_) => true,
@@ -1048,6 +1146,11 @@ impl Desk {
     /// Stops the answer to that message, at the latest when the server says again that it is there.
     pub fn hush(&self, message: u64) {
         self.closing.hushed.fetch_max(message, Ordering::SeqCst);
+    }
+
+    /// Stops that correction.
+    pub fn stop_correcting(&self, ticket: u64) {
+        self.closing.uncorrected.fetch_max(ticket, Ordering::SeqCst);
     }
 
     /// Stops that work, or does not begin it.
@@ -1303,6 +1406,10 @@ impl Worker {
                 let answer = self.open(&document, &strategy, shuffle);
                 Event::Opened(document, answer)
             }
+            Ask::Correct(ticket, item, text) => {
+                let Err(trouble) = self.correct(ticket, *item, text) else { return None };
+                Event::Corrected(ticket, Err(trouble))
+            }
             Ask::Act { session, action } => {
                 let answer = self.act(&session, &action);
                 Event::Acted(action, session, answer)
@@ -1512,6 +1619,22 @@ impl Worker {
             let _alone = writing.lock().unwrap_or_else(PoisonError::into_inner);
             let answer = aside.batch(&wish, &stop);
             tell.say(Event::Written { marathon, batch, answer });
+        });
+        thread.map(|_| ()).map_err(|error| Trouble::new(error.to_string()))
+    }
+
+    /// Has an answer compared with the course by a thread of its own. It only says what it found: the
+    /// window keeps it, if it still waits for it.
+    fn correct(&mut self, ticket: u64, item: Item, text: String) -> Answer<()> {
+        let (aside, closing, tell) = (self.aside()?, self.closing.clone(), self.tell.clone());
+        let stop: Stop = Arc::new(move || {
+            closing.uncorrected.load(Ordering::SeqCst) >= ticket || closing.begun.load(Ordering::SeqCst)
+        });
+        let thread = std::thread::Builder::new().name("correction".into()).spawn(move || {
+            let answer = aside.correct(&item, &text, &stop);
+            if !stop() {
+                tell.say(Event::Corrected(ticket, answer));
+            }
         });
         thread.map(|_| ()).map_err(|error| Trouble::new(error.to_string()))
     }

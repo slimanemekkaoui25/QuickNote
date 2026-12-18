@@ -275,6 +275,34 @@ Voir https://www.exemple.fr/photosynthese pour la suite.
         json!({ "quiz": quiz, "cards": cards, "loose": loose, "course": course.id })
     }
 
+    /// Two written questions on a course, one of five points and one of two. Gives the id of the
+    /// document.
+    pub fn essays(&self) -> String {
+        let passage = "La photosynthèse se déroule dans les chloroplastes des feuilles. Grâce à \
+                       l'énergie lumineuse, la plante transforme l'eau et le dioxyde de carbone en \
+                       glucose, et rejette du dioxygène.";
+        let point = |id: &str, text: &str, quote: &str| json!({ "id": id, "text": text, "quote": quote, "passage": passage, "page": 1 });
+        let asked = json!({ "kind": "written", "items": [
+            { "id": "w1", "question": "Qu'est-ce que la photosynthèse ?", "sourceRefs": ["La photosynthèse"], "points": [
+                point("p1", "Elle utilise la lumière", "Grâce à l'énergie lumineuse"),
+                point("p2", "Elle se passe dans les chloroplastes", "dans les chloroplastes"),
+                point("p3", "Elle fabrique du glucose", "en glucose"),
+                point("p4", "Elle prend de l'eau et du dioxyde de carbone", "l'eau et le dioxyde de carbone"),
+                point("p5", "Elle rejette du dioxygène", "rejette du dioxygène"),
+            ] },
+            { "id": "w2", "question": "Que prend la plante, et que rejette-t-elle ?", "sourceRefs": ["La photosynthèse"], "points": [
+                point("p1", "Elle prend de l'eau et du dioxyde de carbone", "l'eau et le dioxyde de carbone"),
+                point("p2", "Elle rejette du dioxygène", "rejette du dioxygène"),
+            ] },
+        ]});
+        let store = self.store();
+        let course = store.create("La photosynthèse", "SVT").unwrap();
+        let sources = vec![json!({ "documentId": course.id, "label": "La photosynthèse" })];
+        let made = Made { sources, ..learning(&asked) };
+        let title = "Questions écrites - La photosynthèse";
+        keep(&store, "written", title, Some("SVT"), "essays:La photosynthèse", made)
+    }
+
     /// Has the AI of the folder be the one at this address of this computer, which the test plays.
     pub fn ai(&self, address: &str) {
         let origin = address.trim_end_matches('/');

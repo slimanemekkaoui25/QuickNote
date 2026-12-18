@@ -6,9 +6,10 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{Profile, rows};
-use quicknote_native::api::{Action, Ask, Desk, Event, Rating, Strategy};
+use quicknote_native::api::{Action, Ask, Desk, Essay, Event, Judge, Mark, Rating, Strategy, Worth};
 use quicknote_native::store::Store;
 use rusqlite::Connection;
+use quicknote_native::session::Play;
 use serde_json::{Value, json};
 
 #[test]
@@ -111,4 +112,98 @@ fn a_deck_of_the_first_versions_still_opens() {
     }
     drop(desk);
     assert_eq!(rows(&profile, "learning_events", "rowid").len(), 2);
+}
+
+/// Written questions kept, read again, and gone through: the answer saved before its correction, the
+/// correction discussed, and what it says of the student noted once.
+#[test]
+fn written_questions_are_counted_in_points() {
+    let profile = Profile::seeded("sessions-written", 0);
+    let store = Store::open(profile.path()).unwrap();
+    let document = profile.essays();
+    let deck = store.cards(&document).unwrap();
+    assert_eq!(deck.content["items"][0]["points"][1]["quote"], "dans les chloroplastes", "nothing is lost");
+    assert!(deck.text.contains("## Corrigé") && deck.text.contains("- Elle se passe dans les chloroplastes"));
+
+    let opened = store.open_session(&document, &Strategy::Restart, false).unwrap();
+    let id = opened["id"].as_str().unwrap().to_string();
+    assert_eq!((&opened["kind"], &opened["score"]["total"]), (&json!("written"), &json!(7)));
+    let filed: String = profile
+        .database()
+        .query_row("SELECT kind FROM study_sessions WHERE id = ?", [&id], |row| row.get(0))
+        .unwrap();
+    assert_eq!(filed, "quiz", "the only name the database knows for it");
+    let mut revision = 1;
+    let mut act = |action: Action| {
+        let done = store.act(&id, revision, &action);
+        revision += u64::from(done.is_ok());
+        done
+    };
+    let mark = |point: &str, verdict| Mark { point: point.into(), verdict, ..Mark::default() };
+    let corrected = |text: &str| {
+        let marks = vec![mark("p1", Worth::Right), mark("p2", Worth::Unsure), mark("p8", Worth::Right)];
+        Action::Correct(Essay { text: text.into(), marks, ..Essay::default() })
+    };
+    assert_eq!(act(Action::Next).unwrap_err().code, "STUDY_ACTION_INVALID");
+    assert!(act(corrected("")).is_err(), "nothing to correct");
+    act(Action::Write("Elle fabrique du sucre".into())).unwrap();
+    assert!(act(corrected("Autre chose")).is_err(), "a correction of something else");
+    let done = act(corrected("Elle fabrique du sucre")).unwrap();
+    let essay = &done["state"]["answers"]["w1"]["essay"];
+    assert_eq!(essay["marks"].as_array().unwrap().len(), 5, "one mark for each point expected, no more");
+    assert_eq!(essay["marks"][2]["verdict"], "missed");
+    assert_eq!(done["score"], json!({ "correct": 1, "total": 7 }));
+    assert!(act(Action::Write("Trop tard".into())).is_err());
+
+    // The last word is the student's, until the question is left.
+    assert!(act(Action::Claim("p1".into())).is_err(), "already right");
+    assert_eq!(act(Action::Claim("p2".into())).unwrap()["score"]["correct"], 2);
+    assert_eq!(act(Action::Claim("p2".into())).unwrap()["score"]["correct"], 1);
+    let again = act(Action::Rewrite).unwrap();
+    assert_eq!(
+        again["state"]["answers"]["w1"]["essay"]["text"], "Elle fabrique du sucre",
+        "kept to be put right"
+    );
+    assert_eq!(again["score"]["correct"], 0);
+    act(corrected("Elle fabrique du sucre")).unwrap();
+    act(Action::Claim("p2".into())).unwrap();
+    assert_eq!(rows(&profile, "learning_events", "rowid").len(), 0, "nothing is noted before it is left");
+    act(Action::Next).unwrap();
+    assert!(act(Action::Finish).is_err(), "the second one has no answer");
+    let nobody = Essay { judge: Judge::Nobody, ..Essay::default() };
+    act(Action::Correct(nobody)).unwrap();
+    assert!(act(Action::Claim("p1".into())).is_err(), "nothing was written to claim it from");
+    act(Action::Previous).unwrap();
+    assert!(act(Action::Claim("p3".into())).is_err(), "already counted");
+    act(Action::Next).unwrap();
+    let over = act(Action::Finish).unwrap();
+    assert_eq!(
+        (&over["status"], &over["score"]),
+        (&json!("completed"), &json!({ "correct": 2, "total": 7 }))
+    );
+    assert_eq!(over["assessment"]["outcome"]["band"], "needs-support");
+
+    let events = rows(&profile, "learning_events", "rowid");
+    let said: Vec<&Value> = events.iter().map(|event| &event["payload_json"]).collect();
+    assert_eq!(said.len(), 3, "each question once, then the end");
+    assert_eq!((&said[0]["correct"], &said[0]["points"]["found"]), (&json!(false), &json!(2)));
+    assert!(said[0]["evidenceQuality"].as_f64() < Some(0.82), "a claimed point says less");
+    let answered = |event: &Value| event["event_type"] == "practice.quiz.answered";
+    assert_eq!(events.iter().filter(|event| answered(event)).count(), 2);
+    store.due(&document).unwrap();
+    assert_eq!(rows(&profile, "review_cards", "rowid").len(), 2, "both come back later");
+
+    let mistakes = store.open_session(&document, &Strategy::Mistakes(id), false).unwrap();
+    assert_eq!(mistakes["itemOrder"], json!(["w1", "w2"]));
+
+    // Opened from what the home says to review today: still written questions, with their points.
+    let past = "UPDATE review_cards SET due_at = '2020-01-01T00:00:00.000Z' WHERE item_id = 'w1'";
+    let later = "UPDATE review_cards SET due_at = '2999-01-01T00:00:00.000Z' WHERE item_id = 'w2'";
+    profile.database().execute_batch(&format!("{past}; {later}")).unwrap();
+    let due = store.open_session(&document, &Strategy::Due, true).unwrap();
+    assert_eq!((&due["kind"], &due["itemOrder"]), (&json!("written"), &json!(["w1"])));
+    assert_eq!(due["snapshot"]["items"][0]["points"].as_array().unwrap().len(), 5);
+    let title = "Questions écrites - La photosynthèse";
+    let opened = serde_json::from_value(due).unwrap();
+    assert!(matches!(Play::new(title, opened), Ok(Play::Written(_))), "and the window can show them");
 }

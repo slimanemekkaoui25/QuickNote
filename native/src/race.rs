@@ -23,7 +23,7 @@ impl Marathon {
     pub fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect, ocean: &Ocean) {
         let Some(run) = &mut self.run else { return };
         match run.course.kind {
-            Kind::Quiz => run.board.paint(tag, frame, rect),
+            Kind::Quiz | Kind::Written => run.board.paint(tag, frame, rect),
             Kind::Flashcards => run.table.paint(tag, frame, rect, ocean),
         }
     }
@@ -328,7 +328,7 @@ fn history<'p>(ui: &mut Ui<'_>, sessions: impl Iterator<Item = &'p Past>) {
     for past in sessions {
         let (day, spent) = (local_day(&past.updated_at), duration(past.elapsed_seconds));
         let score = match past.kind {
-            Kind::Quiz => format!("{}/{}", past.correct_count, past.answered_count),
+            Kind::Quiz | Kind::Written => format!("{}/{}", past.correct_count, past.answered_count),
             Kind::Flashcards => {
                 format!("{} vue{}", past.revealed_count, controls::plural(past.revealed_count))
             }

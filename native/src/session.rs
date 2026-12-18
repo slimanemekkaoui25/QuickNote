@@ -1,5 +1,5 @@
-//! What flashcards and a quiz share: the column beside them, the bars over them, the light of an
-//! answer, and the way the window talks to either.
+//! What flashcards, a quiz and written questions share: the column beside them, the bars over them, the light of an
+//! answer, and the way the window talks to each.
 
 use std::time::Instant;
 
@@ -13,6 +13,7 @@ use crate::look;
 use crate::ocean::Ocean;
 use crate::quiz::Quiz;
 use crate::study::Study;
+use crate::written::Written;
 
 /// What the person wants that the session does not do itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub enum Exit {
 pub enum Play {
     Cards(Study),
     Quiz(Quiz),
+    Written(Written),
 }
 
 impl Play {
@@ -38,6 +40,10 @@ impl Play {
         if session.kind == "quiz" {
             return Quiz::new(title, session).map(Play::Quiz).ok_or("Ce QCM est incomplet.".into());
         }
+        if session.kind == "written" {
+            let written = Written::new(title, session).map(Play::Written);
+            return written.ok_or("Ces questions sont incomplètes.".into());
+        }
         Study::new(title, session).map(Play::Cards).ok_or("Ce paquet de cartes est incomplet.".into())
     }
 
@@ -45,6 +51,7 @@ impl Play {
         match self {
             Play::Cards(study) => study.session(),
             Play::Quiz(quiz) => quiz.session(),
+            Play::Written(written) => written.session(),
         }
     }
 
@@ -57,6 +64,7 @@ impl Play {
         match self {
             Play::Cards(study) => study.take_actions(),
             Play::Quiz(quiz) => quiz.take_actions(),
+            Play::Written(written) => written.take_actions(),
         }
     }
 
@@ -65,6 +73,7 @@ impl Play {
         match self {
             Play::Cards(study) => study.saved(action, answer),
             Play::Quiz(quiz) => quiz.saved(action, answer),
+            Play::Written(written) => written.saved(action, answer),
         }
     }
 
@@ -73,6 +82,7 @@ impl Play {
         match self {
             Play::Cards(study) => study.light(),
             Play::Quiz(quiz) => quiz.light(),
+            Play::Written(written) => written.light(),
         }
     }
 
@@ -83,13 +93,18 @@ impl Play {
                 ocean.set_card(None);
                 quiz.show(ui, animations)
             }
+            Play::Written(written) => {
+                ocean.set_card(None);
+                written.show(ui, animations)
+            }
         }
     }
 
-    pub fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect, ocean: &Ocean) {
+    pub fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect, ocean: &Ocean, animations: bool) {
         match self {
             Play::Cards(study) => study.paint(tag, frame, rect, ocean),
             Play::Quiz(quiz) => quiz.paint(tag, frame, rect),
+            Play::Written(written) => written.paint(tag, frame, rect, animations),
         }
     }
 }

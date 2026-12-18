@@ -1,12 +1,13 @@
 //! Going through flashcards or a quiz: where one is, what was answered, and what that says.
 
 use rusqlite::{OptionalExtension, Row, params};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::events::{Alone, Fact, Practice};
 use super::supports::Support;
-use super::{Kept, Store, now, refused};
-use crate::api::{Action, Rating, Strategy};
+use super::{Kept, Store, loose, now, refused};
+use crate::api::{Action, Answered, Essay, Item, Judge, Mark, Rating, Strategy, Worth};
 
 const COLUMNS: &str = "id, document_id, kind, content_version, status, strategy, item_order_json, \
                        state_json, snapshot_json, score_correct, score_total, revision, created_at, \
@@ -17,10 +18,14 @@ const RECENT: usize = 20;
 const INVALID: &str = "STUDY_ACTION_INVALID";
 const NOT_FOUND: &str = "STUDY_SESSION_NOT_FOUND";
 const OTHER: &str = "Cette action ne s'applique pas à ce support.";
+/// The longest written answer kept.
+pub const LONGEST: usize = 4000;
 
 struct Session {
     id: String,
     document: String,
+    /// The database only knows a quiz from a deck: written questions are filed with the quizzes, and
+    /// what was asked says which they are.
     kind: String,
     version: i64,
     status: String,
@@ -90,7 +95,7 @@ impl Store {
             self.database.prepare_cached(&add)?.execute(params![
                 session.id,
                 session.document,
-                session.kind,
+                session.filed(),
                 session.version,
                 session.status,
                 session.strategy,
@@ -114,12 +119,14 @@ impl Store {
         let (wanted, code, nothing) = match strategy {
             Strategy::Resume | Strategy::Restart => return Ok(items.to_vec()),
             Strategy::Mistakes(source) => {
-                if content["kind"] != "quiz" {
-                    let text = "La révision des erreurs est disponible uniquement pour les QCM.";
+                if content["kind"] == "flashcards" {
+                    let text = "La révision des erreurs n'existe pas pour les flashcards.";
                     return Err(refused(INVALID, text));
                 }
                 let source = self.session(source)?.filter(|source| {
-                    source.document == document && source.kind == "quiz" && source.status == "completed"
+                    source.document == document
+                        && content["kind"] == source.kind
+                        && source.status == "completed"
                 });
                 let Some(source) = source else {
                     return Err(refused(NOT_FOUND, "La tentative source est introuvable ou incomplète."));
@@ -163,15 +170,15 @@ impl Store {
             let Some(item) = session.item().cloned() else {
                 return Err(refused(INVALID, "Item de session introuvable."));
             };
-            let fact = if session.kind == "quiz" {
-                session.answer(&item, action)?
-            } else {
-                session.turn(&item, action)?
+            let facts: Vec<Fact> = match session.kind.as_str() {
+                "quiz" => session.answer(&item, action)?.into_iter().collect(),
+                "written" => session.write(&item, action)?,
+                _ => session.turn(&item, action)?.into_iter().collect(),
             };
             self.keep(&mut session)?;
-            if let Some(fact) = fact {
+            for fact in &facts {
                 // The answer is kept even if what it teaches cannot be.
-                let _ = self.learn(&session, &support, &item, &fact);
+                let _ = self.learn(&session, &support, &item, fact);
             }
             Ok(session.value())
         })
@@ -180,7 +187,7 @@ impl Store {
     fn learn(&self, session: &Session, support: &Support, item: &Value, fact: &Fact) -> Kept<()> {
         let practice = Practice {
             session: &session.id,
-            kind: &session.kind,
+            kind: session.filed(),
             version: session.version,
             strategy: &session.strategy,
             revision: session.revision,
@@ -240,10 +247,15 @@ impl Session {
         now: String,
     ) -> Session {
         let kind = content["kind"].as_str().unwrap_or_default();
-        let state = if kind == "quiz" {
-            json!({ "currentIndex": 0, "answers": {} })
-        } else {
+        let state = if kind == "flashcards" {
             json!({ "currentIndex": 0, "revealedItemIds": [], "ratings": {} })
+        } else {
+            json!({ "currentIndex": 0, "answers": {} })
+        };
+        // A written answer is worth as many points as it is expected to say.
+        let total = match kind {
+            "written" => items.iter().map(|item| loose::list(&item["points"]).len()).sum(),
+            _ => items.len(),
         };
         let strategy = match strategy {
             Strategy::Resume => "resume",
@@ -262,7 +274,7 @@ impl Session {
             order: items.iter().filter_map(|item| item["id"].as_str()).map(String::from).collect(),
             state,
             correct: 0,
-            total: items.len(),
+            total,
             snapshot: json!({ "schemaVersion": content["schemaVersion"], "kind": kind, "items": items }),
             revision: 1,
             created: now.clone(),
@@ -275,17 +287,22 @@ impl Session {
         let json = |at: usize| -> rusqlite::Result<Value> {
             Ok(serde_json::from_str(&row.get::<_, String>(at)?).unwrap_or_default())
         };
+        let snapshot = json(8)?;
+        let kind = match snapshot["kind"].as_str() {
+            Some("written") => "written".into(),
+            _ => row.get(2)?,
+        };
         Ok(Session {
             id: row.get(0)?,
             document: row.get(1)?,
-            kind: row.get(2)?,
+            kind,
             version: row.get(3)?,
             status: row.get(4)?,
             strategy: row.get(5)?,
             order: names(&json(6)?),
             // A state that is no object could not be written to.
             state: object(&json(7)?).into(),
-            snapshot: json(8)?,
+            snapshot,
             correct: row.get(9)?,
             total: row.get(10)?,
             revision: row.get(11)?,
@@ -293,6 +310,11 @@ impl Session {
             updated: row.get(13)?,
             completed: row.get(14)?,
         })
+    }
+
+    /// What the database files it under.
+    fn filed(&self) -> &str {
+        if self.kind == "written" { "quiz" } else { &self.kind }
     }
 
     /// As the server says it, but for the advice that comes with the result, which no page shows.
@@ -391,8 +413,106 @@ impl Session {
                 self.status = "completed".into();
                 Ok(Some(Fact::Finished))
             }
-            Action::Reveal | Action::Rate(_) => Err(refused(INVALID, OTHER)),
+            _ => Err(refused(INVALID, OTHER)),
         }
+    }
+
+    /// One more step through the written questions. What an answer says of the student is noted once,
+    /// on leaving it: until then the correction can be discussed, or the answer written again.
+    fn write(&mut self, item: &Value, action: &Action) -> Kept<Vec<Fact>> {
+        let id = item["id"].as_str().unwrap_or_default();
+        let item = Item::deserialize(item).map_err(|_| refused(INVALID, "Question illisible."))?;
+        let mut answered = Answered::deserialize(&self.state["answers"][id]).unwrap_or_default();
+        let mut essay = answered.essay.take().unwrap_or_default();
+        let mut facts = Vec::new();
+        let settled = || refused(INVALID, "Cette réponse est déjà comptée.");
+        match action {
+            Action::Write(text) => {
+                if answered.validated {
+                    return Err(refused(INVALID, "Cette réponse a déjà été corrigée."));
+                }
+                essay.text = loose::cut(text, LONGEST).into();
+            }
+            Action::Correct(corrected) => {
+                if answered.validated {
+                    return Err(refused(INVALID, "Cette réponse a déjà été corrigée."));
+                }
+                if corrected.judge != Judge::Nobody && loose::trim(&essay.text).is_empty() {
+                    return Err(refused(INVALID, "Écris une réponse avant de la faire corriger."));
+                }
+                if corrected.text != essay.text {
+                    return Err(refused(INVALID, "La réponse a changé depuis sa correction."));
+                }
+                // One mark for each point, whatever was given.
+                let mark = |point: &crate::api::Point| {
+                    let given = corrected.marks.iter().find(|mark| mark.point == point.id);
+                    given.cloned().unwrap_or(Mark { point: point.id.clone(), ..Mark::default() })
+                };
+                essay.marks = item.points.iter().map(mark).collect();
+                essay.judge = corrected.judge;
+                essay.claimed.clear();
+                answered.validated = true;
+            }
+            Action::Claim(_) | Action::Rewrite if essay.counted => return Err(settled()),
+            Action::Claim(point) => {
+                let mark = essay.marks.iter().find(|mark| mark.point == *point);
+                let open = mark.is_some_and(|mark| mark.verdict != Worth::Right);
+                if !answered.validated || !open || essay.judge == Judge::Nobody {
+                    return Err(refused(INVALID, "Ce point ne peut pas être compté."));
+                }
+                match essay.claimed.iter().position(|claimed| claimed == point) {
+                    Some(at) => drop(essay.claimed.remove(at)),
+                    None => essay.claimed.push(point.clone()),
+                }
+            }
+            Action::Rewrite => {
+                essay = Essay { text: essay.text, ..Essay::default() };
+                answered.validated = false;
+            }
+            Action::Next if !answered.validated => {
+                return Err(refused(INVALID, "Fais corriger ta réponse avant de passer à la suite."));
+            }
+            Action::Previous | Action::Next | Action::Finish => {
+                if answered.validated && !essay.counted {
+                    essay.counted = true;
+                    facts.push(Fact::Written {
+                        found: essay.found(&item.points),
+                        points: item.points.len(),
+                        own: essay.judge != Judge::Ai || !essay.claimed.is_empty(),
+                    });
+                }
+            }
+            _ => return Err(refused(INVALID, OTHER)),
+        }
+        answered.correct = answered.validated && essay.found(&item.points) == item.points.len();
+        answered.essay = Some(essay);
+        self.state["answers"][id] = json!(answered);
+        (self.correct, self.total) = self.points();
+        match action {
+            Action::Previous => self.go(true),
+            Action::Next => self.go(false),
+            Action::Finish => {
+                let answers = &self.state["answers"];
+                if !self.order.iter().all(|id| answers[id.as_str()]["validated"] == true) {
+                    return Err(refused(INVALID, "Réponds à toutes les questions avant de terminer."));
+                }
+                self.status = "completed".into();
+                facts.push(Fact::Finished);
+            }
+            _ => {}
+        }
+        Ok(facts)
+    }
+
+    /// The points said, and those expected, over all the written questions.
+    fn points(&self) -> (usize, usize) {
+        let items = loose::list(&self.snapshot["items"]).iter();
+        let asked = items.filter_map(|item| Item::deserialize(item).ok());
+        asked.fold((0, 0), |(found, total), item| {
+            let answered = Answered::deserialize(&self.state["answers"][&item.id]).unwrap_or_default();
+            let essay = answered.essay.filter(|_| answered.validated).unwrap_or_default();
+            (found + essay.found(&item.points), total + item.points.len())
+        })
     }
 
     fn turn(&mut self, item: &Value, action: &Action) -> Kept<Option<Fact>> {
@@ -436,7 +556,7 @@ impl Session {
                 self.score(known(&ratings));
                 Some(Fact::Finished)
             }
-            Action::Select(_) | Action::Validate => return Err(refused(INVALID, OTHER)),
+            _ => return Err(refused(INVALID, OTHER)),
         };
         self.state["revealedItemIds"] = json!(turned);
         self.state["ratings"] = ratings.into();
@@ -455,6 +575,9 @@ impl Session {
         let (evidence, complete, share, low) = if self.kind == "quiz" {
             let right = count(&|id| validated(id) && answers[id]["correct"] == true) as f64;
             ("scored-recall", over(count(&validated)), Some(right / total as f64), 0.6)
+        } else if self.kind == "written" {
+            let (found, expected) = self.points();
+            ("scored-recall", over(count(&validated)), Some(found as f64 / expected.max(1) as f64), 0.6)
         } else if done > 0 {
             let (sure, unsure) = (count(&|id| ratings[id] == "known"), count(&|id| ratings[id] == "hard"));
             let share = (sure as f64 + unsure as f64 * 0.5) / total as f64;
