@@ -154,6 +154,40 @@ fn a_photo_is_shown_upright_and_its_text_beside() {
     assert_eq!(std::fs::read(copy).unwrap(), original);
 }
 
+/// What an AI writes down of a page: Markdown, shown as such and no longer sign by sign.
+#[test]
+fn a_page_written_down_by_the_ai_is_set() {
+    const PAGE: &str = "[manuscrit] Cahier de maths\nPremière Rappels\n\n# Chapitre 1 : Second degré\n\n## Formes :\n\
+        - Factorisée : $f(x) = a(x - x_1)(x - x_2)$\n- Développée : $f(x) = ax^2 + bx + c$\n\
+        - Canonique : $f(x) = a(x - \\alpha)^2 + \\beta$ où $\\alpha = \\frac{-b}{2a}$ et $\\beta = f(\\alpha)$\n\n\
+        Sommet de la parabole $(\\alpha ; \\beta)$\n\n## Discriminant : $\\Delta = b^2 - 4ac$\n\n\
+        Si $\\Delta$ est :\n- $< 0$ ; il n'y a pas de solutions réels\n\
+        - $= 0$ ; $x$ n'a qu'une valeur $x_0 = \\frac{-b}{2a}$\n\
+        - $> 0$ ; il y a 2 solutions réels distinctes $x = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}$\n\n\
+        ## Le produit et la somme ($P$ et $S$) :\n\
+        $P = \\frac{c}{a}$ et $S = \\frac{-b}{a}$ d'où $f(x) = x^2 - Sx + P$";
+    let profile = seeded("page-set");
+    let page = "UPDATE documents SET extracted_text = ?1, payload_json = json_set(payload_json,
+        '$.extractedText', ?1, '$.pages[0].text', ?1) WHERE id = 'photo'";
+    assert_eq!(profile.database().execute(page, [PAGE]).unwrap(), 1);
+    let mut window = open_at(&profile, SIZE);
+    read(&mut window, "Photo du cahier");
+    window.click_on("Texte");
+    window.capture("cours-20-page-mise-en-forme");
+    assert!(says(&window, "Chapitre 1 : Second degré") && says(&window, "Première Rappels"));
+    for mark in ["# Chapitre", "- Factorisée", "$f(x)"] {
+        assert!(!says(&window, mark), "« {mark} » is still there: {:#?}", window.names());
+    }
+    // Its words are chosen as before, and what is corrected is still what was written down.
+    drag(&mut window, "Cahier de maths", 180.0);
+    assert!(window.find("Expliquer").is_some(), "{:#?}", window.names());
+    window.press(Key::Escape);
+    window.click_on("Corriger le texte");
+    window.settle();
+    window.capture("cours-21-page-corriger");
+    assert_eq!(reader(&mut window.app).written(), Some(PAGE));
+}
+
 #[test]
 fn a_photo_is_read_by_the_ai() {
     let profile = seeded("vision");

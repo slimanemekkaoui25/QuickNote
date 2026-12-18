@@ -97,11 +97,11 @@ struct Laid {
 }
 
 impl Laid {
-    /// Text read off a page, laid out as it is.
-    fn set_plain(&mut self, press: &mut Press, text: &str, width: f32) {
+    /// Text read off a page.
+    fn set_page(&mut self, press: &mut Press, text: &str, width: f32) {
         if self.made == 0 || self.source != text || self.width != width {
             (self.source, self.width) = (text.into(), width);
-            self.prose.set_plain(press, text, width);
+            self.prose.set_page(press, text, width);
             self.made += 1;
         }
     }
@@ -616,7 +616,7 @@ impl Reader {
                 if let Some((press, _)) = &mut self.press
                     && !text.is_empty()
                 {
-                    self.sheets[at].set_plain(press, text, width);
+                    self.sheets[at].set_page(press, text, width);
                 }
                 let (laid, selection) = (&self.sheets[at], &mut self.selection);
                 let mut used = None;

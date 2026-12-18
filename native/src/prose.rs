@@ -41,6 +41,12 @@ enum Side {
 // ---------------------------------------------------------------------------------- Reading --
 
 fn read(source: &str) -> Vec<Block> {
+    read_with(source, " ")
+}
+
+/// The same, with what goes between two lines of one paragraph: a space, or a new line for a page
+/// whose lines are where they were on paper.
+fn read_with(source: &str, between: &str) -> Vec<Block> {
     let source = source.replace("\r\n", "\n");
     let mut lines: Vec<&str> = source.lines().collect();
     // The start of an entry whose first word has not come yet.
@@ -61,7 +67,7 @@ fn read(source: &str) -> Vec<Block> {
             at = (at + inside.len() + 1).min(lines.len());
             match language.trim() {
                 // Some models put the whole answer in there.
-                "markdown" | "md" => blocks.extend(read(&inside.join("\n"))),
+                "markdown" | "md" => blocks.extend(read_with(&inside.join("\n"), between)),
                 _ => blocks.push(Block::Code(inside.join("\n"))),
             }
             continue;
@@ -140,9 +146,43 @@ fn read(source: &str) -> Vec<Block> {
             words.push(line.trim());
             at += 1;
         }
-        blocks.push(Block::Words(words.join(" ")));
+        blocks.push(Block::Words(words.join(between)));
     }
     blocks
+}
+
+/// Whether a page was written down in Markdown by what read it, as the AIs do. The text of most
+/// files has no such mark, and is better left as it is.
+fn formatted(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    let point = |line: &&str| line.trim_start().starts_with("- ") && entry(line).is_some();
+    (0..lines.len()).any(|at| {
+        let line = lines[at].trim();
+        let level = line.chars().take_while(|c| *c == '#').count();
+        let title = (1..=6).contains(&level) && line[level..].starts_with(' ');
+        let bold = line.split("**").nth(1).is_some_and(|inside| {
+            line.matches("**").count() > 1 && !inside.is_empty() && inside.trim() == inside
+        });
+        let points = point(&lines[at]) && lines.get(at + 1).is_some_and(point);
+        title || bold || points || opening(line).is_some() || formula(line) || table(&lines[at..]).is_some()
+    })
+}
+
+/// Whether a formula is between its signs on this line. Prices have the same sign, and no more.
+fn formula(line: &str) -> bool {
+    if line.contains("\\(") && line.contains("\\)") {
+        return true;
+    }
+    let mut parts = line.split('$').skip(1);
+    let closed = line.matches('$').count() / 2;
+    (0..closed).any(|_| {
+        let inside = parts.next().unwrap_or_default();
+        parts.next();
+        let letter = inside.chars().count() <= 2 && inside.chars().any(char::is_alphabetic);
+        !inside.is_empty()
+            && inside.trim() == inside
+            && (letter || inside.contains(['\\', '^', '_', '=', '<', '>']))
+    })
 }
 
 /// Whether something else than words starts there.
@@ -328,9 +368,12 @@ impl Prose {
         self.set_blocks(press, read(source), width);
     }
 
-    /// Lays out text read off a page as it is: no title, list or emphasis read in it.
-    pub fn set_plain(&mut self, press: &mut Press, text: &str, width: f32) {
-        self.set_blocks(press, vec![Block::Plain(text.trim().into())], width);
+    /// Lays out text read off a page: its titles, lists and formulas when it was written down with
+    /// them, its lines where they were. Without any, it is left as it is.
+    pub fn set_page(&mut self, press: &mut Press, text: &str, width: f32) {
+        let text = text.trim();
+        let blocks = if formatted(text) { read_with(text, "\n") } else { vec![Block::Plain(text.into())] };
+        self.set_blocks(press, blocks, width);
     }
 
     fn set_blocks(&mut self, press: &mut Press, blocks: Vec<Block>, width: f32) {
@@ -644,6 +687,38 @@ mod tests {
         assert_eq!(read("```markdown\n# Titre\n```"), [Block::Title(1, "Titre".into())]);
         assert_eq!(read("**A** : un\n**B :** deux\n**gras** aussi").len(), 2);
         assert_eq!(read("#hashtag"), [words("#hashtag")]);
+    }
+
+    #[test]
+    fn a_page_is_set_only_when_it_was_written_down_so() {
+        let marked = [
+            "# Chapitre 1 : Second degré",
+            "Sommet de la parabole $(\\alpha ; \\beta)$",
+            "Le produit ($P$ et $S$)",
+            "- Factorisée\n- Développée",
+            "Un mot **important** ici",
+            "$$x^2$$",
+            "| a | b |\n|---|---|\n| 1 | 2 |",
+        ];
+        for text in marked {
+            assert!(formatted(text), "{text}");
+        }
+        let plain = [
+            "",
+            "Les plantes captent la lumière\ndu soleil",
+            "Le stylo coûte 5 $ et le cahier 6 $ de plus",
+            "Entre $5 et $6 par jour",
+            "#hashtag et 2 ** 3",
+            "- Bonjour, dit-il.\nIl s'en alla.",
+            "L'un | l'autre",
+            "Il reste 3 $",
+        ];
+        for text in plain {
+            assert!(!formatted(text), "{text}");
+        }
+        let page = "[manuscrit]\nPremière Rappels\n\n# Second degré";
+        let expected = [words("[manuscrit]\nPremière Rappels"), Block::Title(1, "Second degré".into())];
+        assert_eq!(read_with(page, "\n"), expected, "its lines stay where they were");
     }
 
     #[test]
