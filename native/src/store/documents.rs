@@ -17,6 +17,7 @@ use super::shape::{
 use super::{BROKEN, Kept, Store, learning, markdown, now, refused};
 use crate::api::{Count, Document, Documents, Folder, Library, PageInfo, Query, Trouble};
 use crate::reading::{Page, Reading, Sheet, Version};
+use crate::search::figures::{UNREACHED, WITHOUT};
 use crate::talk::{Quote, Quoted, Quotes, Wanted};
 
 /// How many changes the server can be behind without having to read everything again.
@@ -42,7 +43,8 @@ struct Text {
     restored: Option<String>,
 }
 
-/// How the search of the chat knows a document.
+/// How the search of the chat knows a document. Its status is « words » when nothing but Ollama is
+/// missing: it is then looked for by its words only, and nothing has to be done again.
 struct Search {
     status: String,
     stale: bool,
@@ -758,12 +760,15 @@ impl Store {
         if !readable {
             return Ok(nothing("disabled", false));
         }
-        let find = "SELECT status, chunk_count, error_message, content_hash FROM rag_index_state
+        let find = "SELECT status, chunk_count, error_message, content_hash, error_code FROM rag_index_state
             WHERE document_id = ?";
         let mut find = self.database.prepare_cached(find)?;
         let known = find.query_row([id], |row| {
-            let search =
+            let mut search =
                 Search { status: row.get(0)?, stale: false, passages: row.get(1)?, trouble: row.get(2)? };
+            if row.get::<_, Option<String>>(4)?.as_deref() == Some(UNREACHED) {
+                (search.status, search.trouble) = ("words".into(), Some(WITHOUT.into()));
+            }
             Ok((search, row.get::<_, Option<String>>(3)?))
         });
         Ok(match known.optional()? {

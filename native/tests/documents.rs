@@ -10,6 +10,7 @@ use cpui::{Key, Shortcut};
 use quicknote_native::api::Ask;
 use quicknote_native::app::{QuickNote, Screen};
 use quicknote_native::reader::Reader;
+use quicknote_native::reading::Work;
 
 fn seeded(name: &str) -> Profile {
     let profile = Profile::seeded(name, 0);
@@ -263,6 +264,40 @@ fn a_photo_is_read_by_the_ai() {
     window.click_on("Texte");
     assert!(says(&window, "Page 3 sur 3"), "{:#?}", window.names());
     window.capture("cours-16-trois-pages");
+}
+
+/// Nothing answers where Ollama should be, as on most computers.
+#[test]
+fn without_ollama_the_search_says_what_it_still_does() {
+    let profile = seeded("no-ollama");
+    let mut window = open_at(&profile, SIZE);
+    read(&mut window, "La photosynthèse");
+    let id = reader(&mut window.app).document().id.clone();
+    window.click_on("Outils");
+    for button in ["Actualiser", "Réessayer"] {
+        window.click_on(button);
+        let work = Work::Reindex(id.clone());
+        window.wait("the search", |app| app.works.find(&work).is_some_and(|task| !task.active()));
+        window.settle();
+        assert!(says(&window, "Ollama ne répond pas"), "{:#?}", window.names());
+        assert!(!says(&window, "La recherche est à jour") && !says(&window, "Terminé"));
+    }
+    window.capture("cours-22-recherche-sans-ollama");
+    window.click_on("Mes cours");
+    window.wait("its line", |app| {
+        let known = app.courses.documents().iter().find(|document| document.id == id);
+        known.is_some_and(|document| document.rag_status.as_deref() == Some("words"))
+    });
+    window.settle();
+    assert!(!says(&window, "Recherche à relancer"), "{:#?}", window.names());
+    window.capture("cours-23-liste-sans-ollama");
+
+    // Opened another day, nothing is asked any more, and the same is said.
+    drop(window);
+    let mut window = open_at(&profile, SIZE);
+    read(&mut window, "La photosynthèse");
+    window.click_on("Outils");
+    assert!(says(&window, "Ollama ne répond pas") && says(&window, "Actualiser"));
 }
 
 #[test]

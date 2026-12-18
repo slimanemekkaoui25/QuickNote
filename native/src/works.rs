@@ -240,7 +240,11 @@ impl Works {
                 self.notices.push((said, false));
                 task.job = job;
                 task.state = State::Failed(trouble);
-                None
+                // Why is kept with the document.
+                match &task.work {
+                    Work::Reindex(id) => Some(News::Document(id.clone())),
+                    _ => None,
+                }
             }
             Stage::Cancelled => {
                 self.tasks.remove(at);
@@ -381,6 +385,20 @@ mod tests {
             assert_eq!(works.take_asks(), [Ask::Work(ticket + 1, work.clone())]);
             assert!(works.find(&work).unwrap().active());
         }
+    }
+
+    /// What went wrong is kept with the document: it is read again to say so.
+    #[test]
+    fn a_search_that_could_not_be_prepared_is_not_said_up_to_date() {
+        let mut works = Works::default();
+        let work = Work::Reindex("d".into());
+        works.ask(work.clone());
+        let news = works.told(1, Stage::Failed(None, failed("Ollama ne répond pas.")));
+        assert_eq!(news, Some(News::Document("d".into())));
+        assert_eq!(works.take_notices(), [("Ollama ne répond pas.".into(), false)]);
+        works.retry(1);
+        assert_eq!(works.told(2, Stage::Done { document: None, next: None }), news);
+        assert_eq!(works.take_notices(), [("La recherche est à jour".into(), true)]);
     }
 
     #[test]

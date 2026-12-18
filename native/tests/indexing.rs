@@ -199,18 +199,23 @@ fn the_search_is_brought_up_to_date_here_when_asked() {
         }
     };
 
-    // Without the small AI, which the tests never let Ollama fetch: said, as the server says it.
+    // Without the small AI, which the tests never let Ollama fetch: it is not said to be done.
     *played.missing.lock().unwrap() = true;
     let (going, stage) = asked(1);
-    assert!(going && matches!(stage, Stage::Done { document: None, next: None }), "{stage:?}");
+    let Stage::Failed(None, trouble) = stage else { panic!("{stage:?}") };
+    assert!(going && trouble.text.contains("all-minilm"), "{trouble:?}");
     assert_eq!(state().unwrap(), ("failed".into(), "RAG_EMBEDDING_MODEL_MISSING".into()));
     assert_eq!(played.pulls.load(Ordering::SeqCst), 0);
+    let store = Store::open(profile.path()).unwrap();
+    let shown = || store.reading(&document).unwrap();
+    assert_eq!(shown().document.rag_status.as_deref(), Some("failed"), "to be asked again");
 
     *played.missing.lock().unwrap() = false;
     let (_, stage) = asked(2);
     assert!(matches!(stage, Stage::Done { .. }), "{stage:?}");
     assert_eq!(state().unwrap(), ("indexed".into(), String::new()));
     assert!(played.figures.load(Ordering::SeqCst) > 0);
+    assert_eq!((shown().document.rag_status.as_deref(), shown().rag_last_error), (Some("indexed"), None));
 
     // Given up before it began.
     desk.give_up(3);

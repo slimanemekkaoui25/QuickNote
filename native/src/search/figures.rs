@@ -19,6 +19,11 @@ const FETCHING: Duration = Duration::from_secs(120);
 /// How long Ollama is believed to still have that AI once it said so.
 const BELIEVED: Duration = Duration::from_secs(10 * 60);
 
+/// Nothing answers where Ollama should be: most computers do without it.
+pub const UNREACHED: &str = "RAG_EMBEDDING_FETCH_FAILED";
+/// What is said of it then.
+pub const WITHOUT: &str = "Ollama ne répond pas. Le Chat cherche quand même dans ce document, par mots-clés.";
+
 /// Where and when Ollama last said it had that AI.
 static CHECKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
@@ -85,10 +90,10 @@ impl Ollama {
 
     /// As the server sends a body: a refusal says why.
     fn send(&self, path: &str, body: &Value, patience: Duration) -> Result<Value, Unfigured> {
-        let (status, told) = self.ask(path, Some(body), patience).map_err(|fault| {
-            let code =
-                if fault == Fault::Late { "RAG_EMBEDDING_TIMEOUT" } else { "RAG_EMBEDDING_FETCH_FAILED" };
-            failed(code, "Ollama embeddings indisponible.")
+        let (status, told) = self.ask(path, Some(body), patience).map_err(|fault| match fault {
+            Fault::Late => failed("RAG_EMBEDDING_TIMEOUT", "Ollama a mis trop de temps à répondre."),
+            Fault::Stopped => failed("RAG_EMBEDDING_STOPPED", "La préparation a été arrêtée."),
+            Fault::Unreached => failed(UNREACHED, WITHOUT),
         })?;
         if !(200..300).contains(&status) {
             let said = text(&told["error"]);

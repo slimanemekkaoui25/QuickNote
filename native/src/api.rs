@@ -2109,7 +2109,7 @@ impl Foreman {
         if self.closing.gives_up(ticket) {
             return say(Stage::Cancelled);
         }
-        let message = Some("Réindexation vectorielle locale.".to_string());
+        let message = Some("Préparation de la recherche.".to_string());
         say(Stage::Going(String::new(), Progress { message, ..Progress::default() }));
         let (closing, given_up) = (self.closing.clone(), Arc::new(AtomicBool::new(false)));
         let seen = given_up.clone();
@@ -2125,6 +2125,10 @@ impl Foreman {
         }
         match done {
             _ if given_up.load(Ordering::SeqCst) || self.closing.gives_up(ticket) => say(Stage::Cancelled),
+            Ok(said) if said["ok"] == false => {
+                let told = |field: &str| said[field].as_str().unwrap_or_default().to_string();
+                say(Stage::Failed(None, Trouble { code: told("code"), text: told("error") }));
+            }
             Ok(_) => say(Stage::Done { document: None, next: None }),
             Err(trouble) => say(Stage::Failed(None, trouble)),
         }
