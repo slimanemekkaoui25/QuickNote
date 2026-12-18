@@ -1,3 +1,5 @@
+<img width="1906" height="615" alt="image" src="https://github.com/user-attachments/assets/623ac0ea-cc49-48a6-b82a-a9e0afc77666" />
+
 # QuickNote
 
 QuickNote est une application Windows pour réviser ses cours avec une IA. Les cours, les cartes,
