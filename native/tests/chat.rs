@@ -152,6 +152,39 @@ fn a_failure_is_said_and_tried_again() {
     answered(&mut window, 2);
 }
 
+/// A formula never closed: the check asks the AI to put it right.
+const UNCLOSED: &str = "La dérivée de la fonction carré est $f'(x) = 2x et elle donne la pente de la tangente. \
+    En $x = 3$, la pente vaut donc 6 : la courbe monte, et elle monte de plus en plus vite.";
+
+/// What the AI said of the draft, instead of putting it right, took the place of the answer.
+#[test]
+fn a_correction_that_is_no_answer_leaves_the_answer_there() {
+    let (profile, ai) = (Profile::seeded("chat-correction", 0), Ai::new());
+    *ai.plays.says.lock().unwrap() = UNCLOSED.into();
+    let lost = "Le brouillon précédent n'a pas été généré, car il n'y avait pas de brouillon à corriger.";
+    *ai.plays.replies.lock().unwrap() = lost.into();
+    let mut window = open_at(profile.place_with(&ai), SIZE);
+    ask(&mut window, "Explique-moi la dérivée");
+    answered(&mut window, 2);
+    let kept = |window: &mut Window| window.app.chat.talk().unwrap().messages.last().unwrap().text.clone();
+    assert!(kept(&mut window).contains("la pente vaut donc 6"), "{}", kept(&mut window));
+    assert!(!said(&window, "brouillon"));
+    window.capture("chat-correction-refusee");
+    // What is to be put right is in the message itself.
+    let asked = ai.plays.asked.lock().unwrap().last().unwrap().clone();
+    let asked: serde_json::Value = serde_json::from_str(&asked).unwrap();
+    let last = asked["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["role"], "user");
+    assert!(last["content"].as_str().unwrap().contains("la pente vaut donc 6"), "{last}");
+
+    // A good one takes its place.
+    let right = UNCLOSED.replace("2x et", "2x$ et");
+    *ai.plays.replies.lock().unwrap() = right.clone();
+    ask(&mut window, "Et encore");
+    answered(&mut window, 4);
+    assert_eq!(kept(&mut window), right);
+}
+
 #[test]
 fn conversations_are_found_again_and_put_away() {
     let (profile, ai) = (Profile::seeded("chat-many", 0), Ai::new());

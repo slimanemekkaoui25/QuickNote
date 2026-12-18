@@ -1,8 +1,9 @@
 //! Looks an answer over before it is kept: cut short, off the subject, quoting what was never given,
 //! or with the manners of a machine. What it can, it puts right itself; for the rest it asks the AI
-//! once more, then gives up.
+//! once more. What comes back takes the place of the answer only if it is one: else the answer that
+//! was read stays, without what it quotes and nobody gave.
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde_json::{Value, json};
 
 use crate::ai::{Reply, Request, Said};
@@ -120,18 +121,27 @@ pub fn review(
     let wrong = grave(&after);
     if !wrong.is_empty() {
         tried = true;
-        match repair(once_more(asked, &last, &wrong)) {
+        let right = match repair(once_more(asked, &last, &wrong)) {
             Ok(reply) => {
-                last = tidied(&reply.text);
-                after = inspect(&last, &reply, held);
-                again = Some(reply);
+                let text = tidied(unmarked(&reply.text));
+                let left = inspect(&text, &reply, held);
+                let right = grave(&left).is_empty() && answers(asked, &last, &text, &wrong);
+                right.then_some((text, left, reply))
             }
             Err(failure) if failure.code == "AI_REQUEST_ABORTED" => return Err(failure),
-            Err(_) => after.push(&REPAIR),
+            Err(_) => None,
+        };
+        if let Some((text, left, reply)) = right {
+            (last, after, again) = (text, left, Some(reply));
+        } else {
+            last = tidied(&founded(&last, held.packet));
+            after = inspect(&last, reply, held);
+            after.push(&REPAIR);
         }
     }
     let verdict = match () {
-        () if !grave(&after).is_empty() => "reject",
+        () if after.iter().any(|flaw| flaw.0 == EMPTY.0) => "reject",
+        () if !grave(&after).is_empty() => "keep",
         () if !repairs.is_empty() || again.is_some() => "repair",
         () => "pass",
     };
@@ -236,14 +246,25 @@ impl Critique<'_> {
     }
 }
 
-/// The same request, with what it gave and what is to be put right in it.
+/// Around the answer to put right, in the message that asks for it.
+const MARKS: [&str; 2] = ["<reponse>", "</reponse>"];
+
+/// The same request, with what it gave and what is to be put right in it. The answer goes with the
+/// question, in one message: told apart, as a turn of its own, the AI may take it for something
+/// else and say there is nothing to put right. Without an answer, the question is just asked again.
 fn once_more(asked: &Request, draft: &str, flaws: &Flaws) -> Request {
-    let mut lines = vec![
-        "REPARATION INTERNE QUICKNOTE (priorite absolue):".to_string(),
-        "Reecris le brouillon sans commenter la correction et sans ajouter de faits non justifies.".into(),
+    let mut lines = vec!["REPARATION INTERNE QUICKNOTE (priorite absolue):".to_string()];
+    if !draft.is_empty() {
+        let [open, close] = MARKS;
+        lines.extend([
+            format!("Le dernier message contient la reponse a corriger, entre {open} et {close}."),
+            "Reecris cette reponse en entier, sans parler de la correction et sans ajouter de faits non justifies.".into(),
+        ]);
+    }
+    lines.push(
         "Conserve l'intention du dernier message, le niveau et les preuves autorisees du prompt initial."
             .into(),
-    ];
+    );
     for flaw in flaws.iter().filter(|flaw| !flaw.4.is_empty()) {
         let line = format!("- {}", flaw.4);
         if !lines.contains(&line) {
@@ -255,10 +276,44 @@ fn once_more(asked: &Request, draft: &str, flaws: &Flaws) -> Request {
     let mut again = asked.clone();
     again.system =
         if asked.system.is_empty() { directive } else { format!("{}\n\n{directive}", asked.system) };
-    again.messages.push(Said::by_ai(draft));
-    again.messages.push(Said::by_student("Corrige maintenant le brouillon selon les contraintes internes."));
+    if !draft.is_empty() {
+        let [open, close] = MARKS;
+        let draft = MARKS.iter().fold(draft.to_string(), |draft, mark| draft.replace(mark, ""));
+        let draft = format!("Reponse a reecrire en entier, corrigee:\n{open}\n{draft}\n{close}");
+        match again.messages.last_mut().filter(|last| !last.by_ai) {
+            Some(last) => last.text = format!("{}\n\n{draft}", last.text),
+            None => again.messages.push(Said::by_student(draft)),
+        }
+    }
     (again.temperature, again.web) = (0.2, false);
     again
+}
+
+/// Without the marks the answer was shown between, when the AI gives them back, nor what it says
+/// around them.
+fn unmarked(said: &str) -> &str {
+    let said = trim(said);
+    let between = said.split_once(MARKS[0]).and_then(|(_, rest)| rest.rsplit_once(MARKS[1]));
+    if let Some((inside, _)) = between {
+        return trim(inside);
+    }
+    let said = said.strip_prefix(MARKS[0]).unwrap_or(said);
+    trim(said.strip_suffix(MARKS[1]).unwrap_or(said))
+}
+
+/// Whether what came back is the answer put right, and not a word about putting it right.
+fn answers(asked: &Request, draft: &str, said: &str, wrong: &Flaws) -> bool {
+    let about = pattern!(
+        r"\b(?:brouillon|draft|reparation interne|(?:contraintes|consignes) internes|(?:reponse|texte|rien|aucune erreur) a (?:corriger|reecrire))\b"
+    );
+    // The student may be the one who speaks of a draft.
+    let spoken = |text: &str| about.is_match(&plain(text));
+    let theirs = asked.messages.last().is_some_and(|last| spoken(&last.text));
+    if spoken(said) && !spoken(draft) && !theirs {
+        return false;
+    }
+    let shorter = wrong.iter().any(|flaw| [LENGTHY.0, ASTRAY.0].contains(&flaw.0));
+    shorter || length(said) * 2 >= length(draft)
 }
 
 fn opener() -> &'static Regex {
@@ -371,18 +426,10 @@ pub fn formula_open(said: &str) -> bool {
 fn unfounded(said: &str, packet: &Value) -> Flaws {
     let mut flaws = Vec::new();
     let count = list(&packet["items"]).len();
-    let mut quoted = pattern!(r"(?i)\[E(\d+)\]").captures_iter(said);
-    if quoted.any(|quote| quote[1].parse().map_or(true, |at: usize| at < 1 || at > count)) {
+    if quotes().captures_iter(said).any(|quote| beyond(&quote, count)) {
         flaws.push(&EVIDENCE);
     }
-    // What is between these brackets is not a link: no parenthesis after.
-    let files =
-        pattern!(r"(?i)\[([^\]\n]{1,260}\.(?:pdf|docx?|pptx?|txt|md)(?:\s*,?\s*p(?:age)?\.?\s*\d+)?)\]");
-    let unknown = |found: regex::Captures| {
-        let end = found.get(0).map_or(0, |whole| whole.end());
-        !said[end..].starts_with('(') && !allowed(&found[1], packet)
-    };
-    if files.captures_iter(said).any(unknown) {
+    if files().captures_iter(said).any(|file| unknown(&file, said, packet)) {
         flaws.push(&SOURCE);
     }
     let blind = pattern!(
@@ -392,6 +439,36 @@ fn unfounded(said: &str, packet: &Value) -> Flaws {
         flaws.push(&UNSEEN);
     }
     flaws
+}
+
+fn quotes() -> &'static Regex {
+    pattern!(r"(?i)[ \t]?\[E(\d+)\]")
+}
+
+fn files() -> &'static Regex {
+    pattern!(r"(?i)[ \t]?\[([^\]\n]{1,260}\.(?:pdf|docx?|pptx?|txt|md)(?:\s*,?\s*p(?:age)?\.?\s*\d+)?)\]")
+}
+
+/// Whether that quote is of none of the passages that were found.
+fn beyond(quote: &Captures, count: usize) -> bool {
+    quote[1].parse().map_or(true, |at: usize| at < 1 || at > count)
+}
+
+/// Whether that document is none of those found. With a parenthesis after, it is a link.
+fn unknown(file: &Captures, said: &str, packet: &Value) -> bool {
+    let end = file.get(0).map_or(0, |whole| whole.end());
+    !said[end..].starts_with('(') && !allowed(&file[1], packet)
+}
+
+/// The answer without the passages and the documents it names and was never given.
+fn founded(said: &str, packet: &Value) -> String {
+    if packet.is_null() {
+        return said.into();
+    }
+    let count = list(&packet["items"]).len();
+    let bare = |found: &Captures, away: bool| if away { String::new() } else { found[0].to_string() };
+    let said = quotes().replace_all(said, |quote: &Captures| bare(quote, beyond(quote, count)));
+    files().replace_all(&said, |file: &Captures| bare(file, unknown(file, &said, packet))).into_owned()
 }
 
 /// Whether that document, at that page, was among what was found.
@@ -407,4 +484,122 @@ fn allowed(named: &str, packet: &Value) -> bool {
         let same = |known: &String| !known.is_empty() && (name.contains(&known[..]) || known.contains(&name));
         here && known.iter().any(same)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OPEN: &str = "La dérivée est $f'(x) = 2x et elle donne la pente de la tangente en chaque point.";
+    const LOST: &str =
+        "Le brouillon précédent n'a pas été généré, car il n'y avait pas de brouillon à corriger.";
+
+    fn reply(text: &str) -> Reply {
+        Reply { text: text.into(), ..Reply::default() }
+    }
+
+    fn asked(question: &str) -> Request {
+        Request { messages: vec![Said::by_student(question)], ..Request::default() }
+    }
+
+    fn failure(code: &str) -> Failure {
+        Failure { code: code.into(), status: 502, provider: String::new(), text: "Panne".into() }
+    }
+
+    /// What is kept of `first`, when the AI answers `second` to what it is asked then.
+    fn after(
+        question: &str,
+        first: &str,
+        second: Result<&str, &str>,
+        manner: Value,
+        packet: Value,
+    ) -> Result<Reviewed, Failure> {
+        let held = Held { kind: "chat", manner: &manner, packet: &packet, at: "2026-12-18T00:00:00.000Z" };
+        let again = |_| second.map(reply).map_err(failure);
+        review(&reply(first), held, again, &asked(question))
+    }
+
+    fn kept(question: &str, first: &str, second: Result<&str, &str>) -> Reviewed {
+        after(question, first, second, Value::Null, Value::Null).unwrap()
+    }
+
+    #[test]
+    fn a_word_about_the_correction_is_not_the_answer() {
+        let other =
+            "Il n'y a aucune réponse à corriger ici, donne-moi le texte et je le reprendrai volontiers.";
+        for word in [LOST, other, "Voilà."] {
+            let reviewed = kept("La dérivée ?", OPEN, Ok(word));
+            assert_eq!((reviewed.text.as_str(), reviewed.replaced), (OPEN, false), "{word}");
+            assert!(reviewed.again.is_none());
+            assert_eq!(reviewed.critique["verdict"], "keep");
+            assert_eq!(reviewed.critique["repairAttempts"], 1);
+        }
+    }
+
+    #[test]
+    fn a_good_correction_takes_its_place() {
+        let right = OPEN.replace("2x et", "2x$ et");
+        let marked = format!("<reponse>\n{right}\n</reponse>");
+        let introduced = format!("Voici la réponse corrigée :\n\n{marked}\n\nC'est fait.");
+        for said in [right.clone(), marked, introduced, format!("<reponse>\n{right}")] {
+            let reviewed = kept("La dérivée ?", OPEN, Ok(&said));
+            assert_eq!((reviewed.text.as_str(), reviewed.replaced), (right.as_str(), true));
+            assert_eq!(reviewed.critique["verdict"], "repair");
+        }
+        // The student may be asking about a draft.
+        let draft = format!("Ton brouillon est juste. {right}");
+        assert_eq!(kept("Relis mon brouillon", OPEN, Ok(&draft)).text, draft);
+        // Nothing wrong: nobody is asked.
+        assert_eq!(kept("La dérivée ?", &right, Err("NEVER")).critique["verdict"], "pass");
+    }
+
+    #[test]
+    fn a_failed_correction_leaves_the_answer_and_a_stop_stops() {
+        assert_eq!(kept("La dérivée ?", OPEN, Err("AI_DOWN")).text, OPEN);
+        let stopped = after("?", OPEN, Err("AI_REQUEST_ABORTED"), Value::Null, Value::Null);
+        assert_eq!(stopped.unwrap_err().code, "AI_REQUEST_ABORTED");
+    }
+
+    #[test]
+    fn an_empty_answer_is_asked_for_again_then_refused() {
+        assert_eq!(kept("La dérivée ?", "", Ok("C'est une pente.")).text, "C'est une pente.");
+        for second in [Ok(""), Err("AI_DOWN")] {
+            let refused = after("?", "", second, Value::Null, Value::Null);
+            assert_eq!(refused.unwrap_err().code, "AI_RESPONSE_REJECTED");
+        }
+        let again = once_more(&asked("La dérivée ?"), "", &vec![&EMPTY]);
+        assert_eq!((again.messages.len(), again.messages[0].text.as_str()), (1, "La dérivée ?"));
+    }
+
+    #[test]
+    fn a_long_answer_may_come_back_short_when_that_was_asked() {
+        let brief = json!({ "response": { "depth": "brief", "reasons": ["request-depth:brief"] } });
+        let long = "Une phrase de trop. ".repeat(150);
+        let reviewed = after("En bref ?", &long, Ok("C'est une pente."), brief, Value::Null).unwrap();
+        assert_eq!(reviewed.text, "C'est une pente.");
+    }
+
+    #[test]
+    fn what_was_never_given_is_not_quoted() {
+        let packet = json!({
+            "items": [{ "id": "a" }],
+            "sourceRefs": [{ "documentName": "Cours.pdf", "pageNumber": 2 }],
+        });
+        let first =
+            "La pente est positive [E1] et croissante [E7]. Vu dans [Cours.pdf, p. 2] et [Faux.pdf, p. 9].";
+        let reviewed = after("?", first, Ok(LOST), Value::Null, packet).unwrap();
+        assert_eq!(reviewed.text, "La pente est positive [E1] et croissante. Vu dans [Cours.pdf, p. 2] et.");
+        assert!(reviewed.replaced, "the window is told");
+    }
+
+    #[test]
+    fn the_answer_to_put_right_goes_with_the_question() {
+        let mut request = asked("La dérivée ?");
+        request.messages.insert(0, Said::by_ai("Bonjour"));
+        let again = once_more(&request, OPEN, &vec![&FORMULA]);
+        assert_eq!(again.messages.len(), 2, "no turn of its own");
+        let last = &again.messages[1];
+        assert!(!last.by_ai && last.text.starts_with("La dérivée ?") && last.text.contains(OPEN));
+        assert!(again.system.contains(FORMULA.4));
+    }
 }

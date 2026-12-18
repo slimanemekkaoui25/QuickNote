@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use common::{Profile, rows};
 use quicknote_native::api::{Action, Ask, Desk, Essay, Event, Judge, Mark, Rating, Strategy, Worth};
+use quicknote_native::session::Play;
 use quicknote_native::store::Store;
 use rusqlite::Connection;
-use quicknote_native::session::Play;
 use serde_json::{Value, json};
 
 #[test]
