@@ -2276,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "quicknote-native"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

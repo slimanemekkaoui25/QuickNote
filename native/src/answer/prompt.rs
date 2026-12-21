@@ -44,9 +44,10 @@ const PLACES: &str = "
 Montrer l'endroit exact du cours :
 - Juste après chaque source entre crochets, sans espace, recopie le début puis la fin de l'endroit précis dont parle ta phrase : [Page 277(1G).pdf, p.2]⟪premiers mots⟫⟪derniers mots⟫. L'application surligne du premier au dernier mot, et l'élève ne voit jamais ces marques.
 - Recopie ces mots lettre pour lettre depuis l'extrait, même s'ils contiennent une erreur ou une formule mal écrite : ne corrige rien et ne les convertis pas en LaTeX. 3 à 8 mots de chaque côté ; pour un endroit très court, une seule marque qui le contient en entier.
-- Vise le plus petit endroit utile : la ligne, la formule ou la phrase concernée, jamais tout l'extrait. Quand tu relèves une erreur dans le cours, montre la ligne qui la contient.
+- Vise le plus petit endroit utile : la ligne, la formule ou la phrase concernée, jamais tout l'extrait. Quand tu relèves une erreur dans le cours, montre seulement la ligne qui la contient. N'inclus ni le titre au-dessus, ni les lignes voisines ; dans un tableau, une seule ligne : ⟪sa première case⟫⟪sa dernière case⟫.
 - Un endroit par phrase : si tu parles de deux endroits, fais deux phrases, chacune avec sa source et ses marques.
-- Si la phrase parle du document en général, mets la source sans marque.";
+- Quand tu donnes la version corrigée, montre l'endroit du cours à corriger, recopié avec son erreur, jamais ta correction.
+- Si la phrase parle du document en général, mets la source sans marque, dans un paragraphe à part.";
 
 const LEGACY: &str = "Calibre prudemment la longueur et la profondeur: une question simple appelle une reponse courte; une demande complexe peut etre developpee.";
 

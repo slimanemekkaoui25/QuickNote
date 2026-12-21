@@ -52,6 +52,27 @@ pub fn cite_from(
     sources: &[Option<Source>],
     spots: &[Spot],
 ) -> Cited {
+    let first = marked_from(answer, passages, sources, spots, &[]);
+    // Beside a precise place, a passage shown whole says nothing: its sentence goes without.
+    let of = |whole: bool| {
+        let all = first.order.iter().zip(&first.places).take(first.cited);
+        all.filter(move |(_, place)| place.is_none() == whole).map(|(passage, _)| *passage)
+    };
+    let placed: Vec<usize> = of(false).collect();
+    if !spots.is_empty() && of(true).any(|passage| placed.contains(&passage)) {
+        return marked_from(answer, passages, sources, spots, &placed);
+    }
+    first
+}
+
+/// Marks the answer. A sentence without a place says no number of the passages of `placed`.
+fn marked_from(
+    answer: &str,
+    passages: &[Option<&str>],
+    sources: &[Option<Source>],
+    spots: &[Spot],
+    placed: &[usize],
+) -> Cited {
     let stems: Vec<Vec<String>> = passages.iter().map(|text| text.map(stems).unwrap_or_default()).collect();
     let mut order: Vec<usize> = Vec::new();
     let mut places: Vec<Option<Range<usize>>> = Vec::new();
@@ -79,6 +100,8 @@ pub fn cite_from(
     let mut paragraph = 0;
     let mut fenced = false;
     let mut next = 0;
+    // The place the paragraph spoke of last, by its number.
+    let mut last: Option<usize> = None;
     for (at, line) in answer.split('\n').enumerate() {
         let here = next;
         next += line.len() + 1;
@@ -87,6 +110,10 @@ pub fn cite_from(
         }
         if line.trim().is_empty() {
             paragraph += 1;
+        }
+        // Another paragraph or another point of a list speaks of something else.
+        if line.trim().is_empty() || prefixed(line).len() < line.trim_start().len() {
+            last = None;
         }
         let by_words = !sourced || paragraphs[paragraph];
         let trimmed = line.trim_start();
@@ -173,6 +200,17 @@ pub fn cite_from(
                 None if place.is_none() && !spots.is_empty() => None,
                 None => passages[passage].and_then(|text| narrow(text, 0..text.len(), &said)),
             };
+            // What follows goes on about the same place: « Il faut lire… » after the mistake.
+            let before = last.filter(|_| place.is_none() && !spots.is_empty());
+            let before = before.filter(|number| passages[order[number - 1]] == passages[passage]);
+            let (passage, place) = match before {
+                Some(number) => (order[number - 1], places[number - 1].clone()),
+                None => (passage, place),
+            };
+            if place.is_none() && placed.contains(&passage) {
+                text.push_str(&said);
+                continue;
+            }
             let same = |at: &usize| order[*at] == passage && alike(&places[*at], &place);
             let number = match (0..order.len()).find(same) {
                 Some(at) => at + 1,
@@ -182,6 +220,9 @@ pub fn cite_from(
                     order.len()
                 }
             };
+            if places[number - 1].is_some() {
+                last = Some(number);
+            }
             // The number goes before the stop that ends the sentence, and the spaces after it.
             let body = said.trim_end();
             let body = body.trim_end_matches(['.', '!', '?', '…', ':', ';', ',']);
@@ -618,7 +659,17 @@ fn closest(sentence: &str, passages: &[Vec<String>]) -> Option<usize> {
 /// The words of a text that carry its meaning, cut to their first letters: « fabriquent » and
 /// « fabrique » are the same.
 fn stems(text: &str) -> Vec<String> {
-    let plain = plain(&unmarked_text(text));
+    // The commands of a formula, `\frac`, are no words: every formula has the same ones.
+    let mut words = String::with_capacity(text.len());
+    for (at, part) in unmarked_text(text).split('\\').enumerate() {
+        words.push(' ');
+        words.push_str(if at > 0 {
+            part.trim_start_matches(|c: char| c.is_ascii_alphabetic())
+        } else {
+            part
+        });
+    }
+    let plain = plain(&words);
     let mut stems: Vec<String> = Vec::new();
     for word in plain.split(|c: char| !c.is_alphanumeric()) {
         let length = word.chars().count();

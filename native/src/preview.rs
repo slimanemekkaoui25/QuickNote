@@ -853,7 +853,7 @@ mod tests {
     }
 
     /// Three sentences about one page of formulas without a stop: each shows its own place, and
-    /// the one about the whole page none.
+    /// the one about the whole page has no number beside them.
     #[test]
     fn each_sentence_highlights_the_place_it_speaks_of() {
         let says = "**Tout est correct, sauf deux points [Rappel.pdf, p.1].**\n\n\
@@ -863,15 +863,40 @@ mod tests {
             Probabilités totales\nP(B) = Probabi\nlité de B sachant A\nSuites arithmétiques";
         assert_eq!(
             highlighted(plain, says),
-            [None, Some("1/V)' = -U'/U²".into()), Some("P(B) = Probabi\nlité de B".into())]
+            [Some("1/V)' = -U'/U²".into()), Some("P(B) = Probabi\nlité de B".into())]
         );
         // The same page written with formulas set apart, then in a table.
         let apart = "# Rappel\n\n$$(U/V)' = \\frac{U'V - UV'}{V^2}$$\n\n$$(1/V)' = -\\frac{U'}{U^2}$$\n\n\
             P(B) = Probabi\nlité de B sachant A";
-        assert_eq!(highlighted(apart, says)[1].as_deref(), Some("$$(1/V)' = -\\frac{U'}{U^2}$$"));
+        assert_eq!(highlighted(apart, says)[0].as_deref(), Some("$$(1/V)' = -\\frac{U'}{U^2}$$"));
         let table = "| Fonction | Dérivée |\n|---|---|\n| $U/V$ | $(U'V - UV')/V^2$ |\n\
             | $(1/V)'$ | $-U'/U^2$ |\n\nP(B) = Probabi\nlité de B sachant A";
-        assert_eq!(highlighted(table, says)[1].as_deref().map(str::trim), Some("$(1/V)'$ | $-U'/U^2$"));
+        assert_eq!(highlighted(table, says)[0].as_deref().map(str::trim), Some("$(1/V)'$ | $-U'/U^2$"));
+    }
+
+    /// « Il faut lire… » goes on about the mistake: it keeps its place, whether the AI shows none or
+    /// writes its own correction, and never takes the whole page.
+    #[test]
+    fn what_follows_a_place_keeps_it() {
+        let table = "# Second degré\n\n- Factorisée : $f(x) = a(x - x_1)(x - x_2)$\n\n# Formules d'opérations :\n\n\
+            | | |\n|---|---|\n| $(UV)'$ | $U'V + UV'$ |\n\
+            | $\\left(\\frac{1}{V}\\right)'$ | $-\\frac{U'}{U^2}$ [illisible] |\n\
+            | $\\left(\\frac{U}{V}\\right)'$ | $\\frac{U'V - UV'}{V^2}$ |\n";
+        let row = "$\\left(\\frac{1}{V}\\right)'$ | $-\\frac{U'}{U^2}$ [illisible]";
+        for mark in ["", "⟪-V'/V^2 de la bonne formule⟫"] {
+            let says = format!(
+                "**Tes fiches ont une coquille [Rappel.pdf, p.1].**\n\n\
+                La dernière formule a un $U$ au lieu d'un $V$ \
+                [Rappel.pdf, p.1]⟪\\left(\\frac{{1}}{{V}}\\right)'⟫⟪-\\frac{{U'}}{{U^2}}$ [illisible]⟫. \
+                Il faut lire $\\left(\\frac{{1}}{{V}}\\right)' = -\\frac{{V'}}{{V^2}}$ [Rappel.pdf, p.1]{mark}.\n\n\
+                Le reste est correct [Rappel.pdf, p.1]."
+            );
+            let found = highlighted(table, &says);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].as_deref().map(str::trim), Some(row));
+        }
+        // Without any precise place, the whole passage is still said to be what it rests on.
+        assert_eq!(highlighted(table, "Le reste est correct [Rappel.pdf, p.1]⟪rien de tel ici⟫.").len(), 1);
     }
 
     /// A place the AI made up highlights nothing false, and never the whole page.

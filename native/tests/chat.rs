@@ -307,7 +307,8 @@ fn a_mistake_is_highlighted_alone_in_a_page_of_formulas() {
     let id = answer(&window.app).expect("an answer");
     let kept = window.app.chat.talk().and_then(|talk| talk.messages.last()).expect("it").clone();
     assert_eq!(kept.spots.len(), 2);
-    assert_eq!(window.app.chat.preview().cited(&id), Some(3));
+    // The sentence about the whole of it has no number beside those that show a place.
+    assert_eq!(window.app.chat.preview().cited(&id), Some(2));
     assert!(!window.names().iter().any(|name| name.contains(['⟪', '⟫'])), "{:#?}", window.names());
     assert_eq!(ai.asked(), before + 1, "nothing in it is taken for a formula left open");
     window.settle();
@@ -317,7 +318,7 @@ fn a_mistake_is_highlighted_alone_in_a_page_of_formulas() {
     window.wait("the preview", |app| app.chat.preview().is_open());
     window.settle();
     window.capture("endroit-formule");
-    assert!(said(&window, "Passage 2 sur"), "{:#?}", window.names());
+    assert!(said(&window, "Passage 1 sur"), "{:#?}", window.names());
     window.click_on("Passage suivant");
     window.settle();
     window.capture("endroit-mot");
