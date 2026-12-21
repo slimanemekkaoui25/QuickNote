@@ -52,6 +52,7 @@ pub mod sha1;
 pub mod sheet;
 pub mod skeleton;
 pub mod sources;
+pub mod spot;
 pub mod store;
 pub mod structure;
 pub mod student;

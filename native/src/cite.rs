@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use crate::spot::{self, Spot};
 use crate::store::plain;
 
 pub const OPEN: char = '\u{E000}';
@@ -19,8 +20,11 @@ pub struct Cited {
     /// The text to lay out, marks in it.
     pub text: String,
     /// The passages in the order they are numbered, from 1: those the answer cites first, in the
-    /// order it cites them, then the others.
+    /// order it cites them, then the others. One comes several times when sentences speak of several
+    /// places of it.
     pub order: Vec<usize>,
+    /// The place of its passage each number is of. Nothing when it is of the whole passage.
+    pub places: Vec<Option<Range<usize>>>,
     /// How many of them a sentence rests on.
     pub cited: usize,
 }
@@ -29,7 +33,7 @@ pub struct Cited {
 /// the model was asked to, or else those that share enough of its words. `None` is a passage
 /// whose text is not known.
 pub fn cite(answer: &str, passages: &[Option<&str>]) -> Cited {
-    cite_from(answer, passages, &[])
+    cite_from(answer, passages, &[], &[])
 }
 
 /// Where a passage comes from, as the model may write it: `[Le cours.pdf, p.2]`.
@@ -40,11 +44,22 @@ pub struct Source {
 }
 
 /// The same, knowing where each passage comes from: a sentence that names its course and page, as
-/// the model is also asked to, rests on that passage, and the name gives way to its number.
-pub fn cite_from(answer: &str, passages: &[Option<&str>], sources: &[Option<Source>]) -> Cited {
+/// the model is also asked to, rests on that passage, and the name gives way to its number. `spots`
+/// are the very places the model showed, with the sources it named.
+pub fn cite_from(
+    answer: &str,
+    passages: &[Option<&str>],
+    sources: &[Option<Source>],
+    spots: &[Spot],
+) -> Cited {
     let stems: Vec<Vec<String>> = passages.iter().map(|text| text.map(stems).unwrap_or_default()).collect();
     let mut order: Vec<usize> = Vec::new();
+    let mut places: Vec<Option<Range<usize>>> = Vec::new();
     let mut text = String::with_capacity(answer.len() + 64);
+    // Where the source each place goes with is in the answer.
+    let brackets: Vec<usize> = answer.match_indices('[').map(|(at, _)| at).collect();
+    let shown: Vec<(usize, &Spot)> =
+        spots.iter().filter_map(|spot| Some((*brackets.get(spot.bracket)?, spot))).collect();
     // Once the model names its sources, a paragraph that names none is its own: what it adds
     // beyond the course is not tied to it by a few words in common.
     let names = |line: &str| {
@@ -63,7 +78,10 @@ pub fn cite_from(answer: &str, passages: &[Option<&str>], sources: &[Option<Sour
     let sourced = paragraphs.contains(&true);
     let mut paragraph = 0;
     let mut fenced = false;
+    let mut next = 0;
     for (at, line) in answer.split('\n').enumerate() {
+        let here = next;
+        next += line.len() + 1;
         if at > 0 {
             text.push('\n');
         }
@@ -83,7 +101,25 @@ pub fn cite_from(answer: &str, passages: &[Option<&str>], sources: &[Option<Sour
         text.push_str(&line[..start]);
         let mut rest = &line[start..];
         while !rest.is_empty() {
-            let end = sentence_end(rest);
+            let from = here + line.len() - rest.len();
+            let mut end = sentence_end(rest);
+            // A source after the stop is still of that sentence.
+            let after = &rest[end..];
+            if let Some(length) = after.starts_with('[').then(|| after.find(']')).flatten() {
+                let source = &after[..=length];
+                let ends = after[length + 1..].chars().next().is_none_or(|sign| sign == ' ');
+                if ends && (named_at(source).is_some() || !mentioned(source, sources).is_empty()) {
+                    end += length + 1;
+                    end += rest[end..].len() - rest[end..].trim_start_matches(' ').len();
+                }
+            }
+            // Two places in one sentence: each has its half.
+            let mut ours = shown.iter().filter(|(at, _)| (from..from + end).contains(at));
+            let place = ours.next();
+            if let (Some((first, _)), Some(_)) = (place, ours.next()) {
+                let first = first - from;
+                end = rest[first..].find(']').map_or(end, |close| first + close + 1);
+            }
             let (sentence, after) = rest.split_at(end);
             rest = after;
             let named = named(sentence).into_iter().find(|&at| at < passages.len() && passages[at].is_some());
@@ -106,7 +142,17 @@ pub fn cite_from(answer: &str, passages: &[Option<&str>], sources: &[Option<Sour
             };
             // A question asks, it does not say what the course says.
             let asks = said.trim_end().ends_with('?');
-            let chosen = named
+            // Where the model showed it: in a passage of the source it names, else in any other.
+            let shown = place.and_then(|(_, spot)| {
+                let of_source =
+                    named.into_iter().chain(mentions.iter().flat_map(|(_, at)| at.iter().copied()));
+                let find = |at: usize| Some((at, spot::find((*passages.get(at)?)?, spot)?));
+                of_source.chain(0..passages.len()).find_map(find)
+            });
+            let chosen = shown
+                .as_ref()
+                .map(|(at, _)| *at)
+                .or(named)
                 .or_else(by_name)
                 .or_else(|| (by_words && !asks).then(|| closest(&said, &stems)).flatten());
             let Some(passage) = chosen else {
@@ -121,10 +167,18 @@ pub fn cite_from(answer: &str, passages: &[Option<&str>], sources: &[Option<Sour
                     said.replace_range(before..range.end, "");
                 }
             }
-            let number = match order.iter().position(|&known| known == passage) {
+            let place = match shown {
+                Some((_, place)) => Some(place),
+                // A model that shows places and shows none here speaks of the whole passage.
+                None if place.is_none() && !spots.is_empty() => None,
+                None => passages[passage].and_then(|text| narrow(text, 0..text.len(), &said)),
+            };
+            let same = |at: &usize| order[*at] == passage && alike(&places[*at], &place);
+            let number = match (0..order.len()).find(same) {
                 Some(at) => at + 1,
                 None => {
                     order.push(passage);
+                    places.push(place);
                     order.len()
                 }
             };
@@ -148,15 +202,29 @@ pub fn cite_from(answer: &str, passages: &[Option<&str>], sources: &[Option<Sour
     for (at, passage) in passages.iter().enumerate() {
         if passage.is_some() && !order.contains(&at) {
             order.push(at);
+            places.push(None);
         }
     }
-    Cited { text, order, cited }
+    Cited { text, order, places, cited }
 }
 
-/// The text as it is read and copied: without the `[E2]` the model writes.
+/// Whether two sentences speak of the same place: each is at least half of the other.
+fn alike(one: &Option<Range<usize>>, other: &Option<Range<usize>>) -> bool {
+    match (one, other) {
+        (None, None) => true,
+        (Some(one), Some(other)) => {
+            let shared = one.end.min(other.end).saturating_sub(one.start.max(other.start));
+            shared * 2 >= one.len().max(other.len())
+        }
+        _ => false,
+    }
+}
+
+/// The text as it is read and copied: without the `[E2]` the model writes, nor the places it shows.
 pub fn clean(text: &str) -> String {
+    let text = spot::hidden(text);
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(at) = rest.find('[') {
         let after = &rest[at..];
         match named_at(after) {
@@ -221,6 +289,21 @@ pub fn locate(text: &str, passage: &str) -> Option<Range<usize>> {
     (same * 2 >= wanted.len()).then(|| letters[at].0..end_of(at + same - 1))
 }
 
+/// Where `place` of `passage` is in `text`, `run` being where the passage is in it: as many letters
+/// further, whatever the spaces.
+pub fn within(text: &str, run: &Range<usize>, passage: &str, place: &Range<usize>) -> Option<Range<usize>> {
+    let count = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
+    let (before, long) = (count(passage.get(..place.start)?), count(passage.get(place.clone())?));
+    let mut letters = text[run.clone()].char_indices().filter(|(_, c)| !c.is_whitespace());
+    let start = run.start + letters.nth(before)?.0;
+    let (at, last) = match long {
+        0 => return None,
+        1 => (start - run.start, text[start..].chars().next()?),
+        _ => letters.nth(long - 2)?,
+    };
+    Some(start..run.start + at + last.len_utf8())
+}
+
 /// `text` with each of `runs` marked line by line, without a number after it: the passages of a
 /// course. The runs do not overlap, the first first.
 pub fn mark(text: &str, runs: &[(Range<usize>, usize)]) -> String {
@@ -232,27 +315,40 @@ pub fn mark(text: &str, runs: &[(Range<usize>, usize)]) -> String {
         }
         out.push_str(&text[done..run.start]);
         let mut at = run.start;
-        for piece in text[run.start..run.end].split_inclusive('\n') {
+        while at < run.end {
+            let rest = &text[at..run.end];
             let line_start = at == 0 || text.as_bytes()[at - 1] == b'\n';
+            let line = text[..at].rfind('\n').map_or(0, |at| at + 1);
+            let line = text[line..].split('\n').next().unwrap_or_default().trim();
+            // A formula on lines of its own is marked as one.
+            let formula = line_start.then(|| set_apart(rest)).flatten();
+            let end = rest.find('\n').map_or(rest.len(), |at| at + 1);
+            let end = formula.map_or(end, |length| length.max(end));
+            let piece = &rest[..end];
+            at += end;
+            if line.starts_with('|') && formula.is_none() {
+                let mut formula = false;
+                let bar = |sign: char| {
+                    formula ^= sign == '$';
+                    sign == '|' && !formula
+                };
+                for (i, cell) in piece.split(bar).enumerate() {
+                    out.push_str(if i > 0 { "|" } else { "" });
+                    let ruled = line.chars().all(|c| "|-: ".contains(c));
+                    marked(&mut out, cell, if ruled { cell.len() } else { 0 }, *number);
+                }
+                continue;
+            }
             let skip = match line_start {
-                true if unmarked(text[at..].split('\n').next().unwrap_or_default().trim()) => piece.len(),
+                true if formula.is_some() => 0,
+                true if line.starts_with("```") || matches!(line, "---" | "***" | "___") => piece.len(),
+                true if line.starts_with('#') => {
+                    piece.len() - piece.trim_start().trim_start_matches('#').trim_start().len()
+                }
                 true => piece.len() - prefixed(piece).len(),
                 false => 0,
             };
-            let (before, inside) = piece.split_at(skip);
-            out.push_str(before);
-            let body = inside.trim_end();
-            if body.is_empty() {
-                out.push_str(inside);
-            } else {
-                out.push(OPEN);
-                out.push_str(&number.to_string());
-                out.push(NUMBERED);
-                out.push_str(body);
-                out.push(SHUT);
-                out.push_str(&inside[body.len()..]);
-            }
-            at += piece.len();
+            marked(&mut out, piece, skip, *number);
         }
         done = run.end;
     }
@@ -260,39 +356,59 @@ pub fn mark(text: &str, runs: &[(Range<usize>, usize)]) -> String {
     out
 }
 
-/// What the sentences numbered `number` of a marked answer say.
-pub fn said(marked: &str, number: usize) -> String {
-    let open = format!("{OPEN}{number}{NUMBERED}");
-    let mut said = String::new();
-    let mut rest = marked;
-    while let Some(at) = rest.find(&open) {
-        let inside = &rest[at + open.len()..];
-        let end = inside.find(BADGE).unwrap_or(inside.len());
-        said.push_str(&inside[..end]);
-        said.push(' ');
-        rest = &inside[end..];
+/// Marks `piece` but its first `skip` bytes and the spaces around the rest.
+fn marked(out: &mut String, piece: &str, skip: usize, number: usize) {
+    let (before, inside) = piece.split_at(skip);
+    let body = inside.trim();
+    if body.is_empty() {
+        out.push_str(piece);
+        return;
     }
-    said
+    let start = inside.len() - inside.trim_start().len();
+    out.push_str(before);
+    out.push_str(&inside[..start]);
+    out.push_str(&format!("{OPEN}{number}{NUMBERED}{body}{SHUT}"));
+    out.push_str(&inside[start + body.len()..]);
+}
+
+/// How long the formula set apart that starts `text` is, to the end of its last line.
+fn set_apart(text: &str) -> Option<usize> {
+    let start = text.len() - text.trim_start().len();
+    let inside = &text[start..];
+    let close = match () {
+        () if inside.starts_with("$$") => "$$".to_string(),
+        () if inside.starts_with("\\[") => "\\]".to_string(),
+        () => format!("\\end{{{}}}", inside.strip_prefix("\\begin{")?.split_once('}')?.0),
+    };
+    let end = start + 2 + inside[2..].find(&close)? + close.len();
+    Some(text[end..].find('\n').map_or(text.len(), |at| end + at + 1))
 }
 
 /// The part of `run` in `text` that says what `said` says: its sentences that share the most of
-/// its words, three at most and following each other. The whole run when none says enough.
-pub fn narrow(text: &str, run: Range<usize>, said: &str) -> Range<usize> {
+/// its words, three at most and following each other. A course is often without a stop: its lines
+/// then. A short run is wanted whole; nothing when none of a long one says enough.
+pub fn narrow(text: &str, run: Range<usize>, said: &str) -> Option<Range<usize>> {
+    if run.len() < SHORT {
+        return Some(run);
+    }
     let own = stems(said);
-    if own.len() < 3 || run.len() < 240 {
-        return run;
+    if own.len() < 3 {
+        return None;
     }
     // The sentences of the run, where each starts and ends.
     let mut sentences: Vec<Range<usize>> = Vec::new();
     let mut at = run.start;
     while at < run.end {
         let rest = &text[at..run.end];
-        let skipped = rest.len() - rest.trim_start().len();
-        let start = at + skipped;
+        let start = at + rest.len() - rest.trim_start().len();
         if start >= run.end {
             break;
         }
-        let length = sentence_end(&text[start..run.end]).max(1);
+        let mut length = sentence_end(&text[start..run.end]).max(1);
+        if length > SHORT {
+            let line = text[start..start + length].find('\n').filter(|line| *line > 0);
+            length = line.unwrap_or(length);
+        }
         let length =
             (start + length..=run.end).find(|&end| text.is_char_boundary(end)).unwrap_or(run.end) - start;
         sentences.push(start..(start + text[start..start + length].trim_end().len()));
@@ -316,11 +432,11 @@ pub fn narrow(text: &str, run: Range<usize>, said: &str) -> Range<usize> {
             }
         }
     }
-    match best {
-        Some((score, span)) if score >= 3 && score * 10 >= own.len() * 4 => span,
-        _ => run,
-    }
+    best.filter(|(score, _)| *score >= 3 && score * 10 >= own.len() * 4).map(|(_, span)| span)
 }
+
+/// A passage is long beyond that: highlighted whole, it would not say where to look.
+const SHORT: usize = 240;
 
 /// Lines that are not sentences: titles, tables, formulas set apart, rules.
 fn unmarked(trimmed: &str) -> bool {
@@ -625,17 +741,17 @@ mod tests {
         ];
         // Too few words in common: the name alone ties it.
         let answer = "Elle se passe dans la feuille [La photosynthèse.md, p.1]. Un intervalle [0, 1] reste.";
-        let cited = cite_from(answer, &[Some(course), Some(other)], &sources);
+        let cited = cite_from(answer, &[Some(course), Some(other)], &sources, &[]);
         assert_eq!(unmarked_text(&cited.text), "Elle se passe dans la feuille. Un intervalle [0, 1] reste.");
         assert_eq!(cited.order[..cited.cited], [0]);
         // Its own paragraph after it, and a question, are not tied by their words.
         let answer = "La photosynthèse se déroule dans les chloroplastes [La photosynthèse.md, p.1].\n\n\
             Au-delà du cours, la chlorophylle des chloroplastes capte la lumière.\n\n\
             Veux-tu une question sur la chlorophylle des chloroplastes et la lumière ?";
-        let cited = cite_from(answer, &[Some(course)], &sources[..1]);
+        let cited = cite_from(answer, &[Some(course)], &sources[..1], &[]);
         assert_eq!(cited.text.matches(BADGE).count(), 1, "{}", cited.text);
         // A course the answer names that is not among the passages stays written.
-        let cited = cite_from("Vu dans [Autre cours.pdf, p.3].", &[Some(course)], &sources[..1]);
+        let cited = cite_from("Vu dans [Autre cours.pdf, p.3].", &[Some(course)], &sources[..1], &[]);
         assert_eq!(unmarked_text(&cited.text), "Vu dans [Autre cours.pdf, p.3].");
     }
 
@@ -649,13 +765,12 @@ mod tests {
             "La photosynthese des feuilles vertes fabrique du glucose avec la lumiere du soleil.",
             &[Some(&page)],
         );
-        let said = said(&marked.text, 1);
-        assert!(said.starts_with("La photosynthese des feuilles vertes"));
-        let narrowed = narrow(&page, run.clone(), &said);
+        assert_eq!(marked.order, [0]);
+        let narrowed = marked.places[0].clone().expect("a place");
         assert_eq!(&page[narrowed], "La photosynthese des feuilles fabrique du glucose grace a la lumiere.");
-        // Nothing said of it: all of it.
-        assert_eq!(narrow(&page, run.clone(), "Rien de tout cela ici, vraiment rien."), run);
-        assert_eq!(narrow("court", 0..5, &said), 0..5);
+        // Nothing said of it: no place rather than all of it.
+        assert_eq!(narrow(&page, run, "Rien de tout cela ici, vraiment rien."), None);
+        assert_eq!(narrow("court", 0..5, "Rien de tout cela"), Some(0..5));
     }
 
     #[test]
@@ -669,9 +784,12 @@ mod tests {
             "# Titre\n- premier \u{E000}2\u{E002}point\u{E003}\n\u{E000}2\u{E002}suite\u{E003} du texte\n\nautre"
         );
         assert_eq!(unmarked_text(&marked), page);
-        // A title inside is left as it is, so that it stays a title.
+        // A title inside is still one.
         let marked = mark(page, &[(0..page.len(), 1)]);
-        assert!(marked.starts_with("# Titre\n- \u{E000}1\u{E002}premier point\u{E003}\n"));
+        assert!(
+            marked
+                .starts_with("# \u{E000}1\u{E002}Titre\u{E003}\n- \u{E000}1\u{E002}premier point\u{E003}\n")
+        );
         // A rule too, which a mark would turn into words.
         let ruled = "avant\n---\napres";
         assert_eq!(

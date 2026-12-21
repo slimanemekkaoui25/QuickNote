@@ -239,7 +239,7 @@ pub struct Paragraph {
 
 enum Token {
     Piece { piece: Piece, width: f32, space: f32, cite: u8 },
-    Display(MathBox),
+    Display(MathBox, u8),
     Break,
 }
 
@@ -453,7 +453,7 @@ fn tokens(frame: &mut Frame<'_>, source: &str, setting: Setting, width: f32) -> 
                     };
                     let advance = laid.width;
                     tokens.push(if display {
-                        Token::Display(laid)
+                        Token::Display(laid, cite)
                     } else {
                         Token::Piece { piece: Piece::Formula(laid), width: advance, space: 0.0, cite: 0 }
                     });
@@ -524,7 +524,7 @@ fn wrap(tokens: &[Token], setting: Setting, width: f32, (ascent, descent): (f32,
                 x = 0.0;
                 index += 1;
             }
-            Token::Display(formula) => {
+            Token::Display(formula, cite) => {
                 if !rows.last().expect("a row").blank {
                     rows.push(plain());
                 }
@@ -533,7 +533,7 @@ fn wrap(tokens: &[Token], setting: Setting, width: f32, (ascent, descent): (f32,
                 *rows.last_mut().expect("a row") =
                     Row { above: formula.above + margin, below: formula.below + margin, blank: false };
                 let piece = Piece::Formula(formula.clone());
-                placed.push(Placed { piece, x: 0.0, width: formula.width, line, cite: 0 });
+                placed.push(Placed { piece, x: 0.0, width: formula.width, line, cite: *cite });
                 widest = widest.max(formula.width);
                 index += 1;
                 // The line break written after a formula is the one it already makes.

@@ -229,6 +229,7 @@ fn shown(message: &Value) -> Value {
             "modelRoute",
             "responseCritique",
             "contextUsage",
+            "spots",
         ];
         for field in fields {
             if super::loose::truthy(&message[field]) {

@@ -3,6 +3,7 @@
 
 use cpui::{Color, FontKind, Frame, Rect};
 
+use crate::cite;
 use crate::look;
 use crate::paper::spread;
 use crate::rich::{Paragraph, Press, Setting, spoken};
@@ -72,7 +73,9 @@ fn read_with(source: &str, between: &str) -> Vec<Block> {
             }
             continue;
         }
-        if let Some((open, close)) = opening(trimmed) {
+        let (mark, bare) = unmarked(trimmed);
+        if let Some((open, close)) = opening(bare) {
+            let open = mark.len() + open;
             // Until it is closed, or to the next empty line if it never is.
             let rest = &lines[at - 1..];
             let body =
@@ -82,8 +85,8 @@ fn read_with(source: &str, between: &str) -> Vec<Block> {
             let taken = last.map_or(rest.len(), |last| last + 1);
             let whole = rest[..taken].join("\n").trim().to_string();
             at += taken - 1;
-            let environment = trimmed.starts_with("\\begin");
-            blocks.push(Block::Words(if environment { format!("$${}$$", equation(&whole)) } else { whole }));
+            let environment = bare.starts_with("\\begin");
+            blocks.push(Block::Words(if environment { between_signs(&whole, equation) } else { whole }));
             continue;
         }
         if let Some((columns, rows)) = table(&lines[at - 1..]) {
@@ -134,13 +137,13 @@ fn read_with(source: &str, between: &str) -> Vec<Block> {
             blocks.push(Block::List(entries));
             continue;
         }
-        if equals(trimmed) {
-            blocks.push(Block::Words(format!("$${trimmed}$$")));
+        if equals(bare) {
+            blocks.push(Block::Words(between_signs(trimmed, str::to_string)));
             continue;
         }
         let mut words = vec![trimmed];
         while let Some(&line) = lines.get(at) {
-            if line.trim().is_empty() || starts(&lines, at) || equals(line.trim()) {
+            if line.trim().is_empty() || starts(&lines, at) || equals(unmarked(line.trim()).1) {
                 break;
             }
             words.push(line.trim());
@@ -185,15 +188,32 @@ fn formula(line: &str) -> bool {
     })
 }
 
+/// The mark of a passage that starts a line, and the line after it.
+fn unmarked(line: &str) -> (&str, &str) {
+    let length = line.starts_with(cite::OPEN).then(|| line.find(cite::NUMBERED)).flatten();
+    line.split_at(length.map_or(0, |at| at + cite::NUMBERED.len_utf8()))
+}
+
+/// A formula written without its signs gets them, inside the marks of a passage if it has some.
+fn between_signs(source: &str, bare: fn(&str) -> String) -> String {
+    let (mark, formula) = unmarked(source);
+    let (formula, end) = match formula.strip_suffix(cite::SHUT) {
+        Some(formula) => (formula, cite::SHUT.to_string()),
+        None => (formula, String::new()),
+    };
+    format!("{mark}$${}$${end}", bare(formula))
+}
+
 /// Whether something else than words starts there.
 fn starts(lines: &[&str], at: usize) -> bool {
     let trimmed = lines[at].trim();
+    let (_, bare) = unmarked(trimmed);
     let title = trimmed.trim_start_matches('#');
     trimmed.starts_with("```")
         || trimmed.starts_with('>')
         || (title.len() < trimmed.len() && title.starts_with(' '))
-        || opening(trimmed).is_some()
-        || named(trimmed)
+        || opening(bare).is_some()
+        || named(bare)
         || rule(trimmed)
         || entry(lines[at]).is_some()
         || table(&lines[at..]).is_some()

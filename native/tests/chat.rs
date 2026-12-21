@@ -278,6 +278,51 @@ fn a_source_opens_at_its_page() {
     assert!((0.0..200.0).contains(&y), "{y}");
 }
 
+/// A page of formulas with a mistake: the AI shows where, and only that is highlighted.
+#[test]
+fn a_mistake_is_highlighted_alone_in_a_page_of_formulas() {
+    let (profile, ai) = (Profile::seeded("chat-endroit", 0), Ai::new());
+    let says = "**Ton rappel de première est correct, sauf deux points [Rappel.md].**\n\n\
+        * La dérivée de l'inverse est fausse : le dénominateur est $V^2$ [Rappel.md]⟪(1/V)'⟫⟪{U^2}⟫.\n\
+        * Le mot « Probabilité » est coupé en deux [Rappel.md]⟪P(B) = Probabi⟫⟪lité de B⟫.\n\n\
+        Refais le calcul avec $V = x$.";
+    *ai.plays.says.lock().unwrap() = says.into();
+    let course = "# Rappel de première\n\n## Dérivées\n\n| Fonction | Dérivée |\n|---|---|\n\
+        | $U + V$ | $U' + V'$ |\n| $U \\times V$ | $U'V + UV'$ |\n\n\
+        $$\\left(\\frac{U}{V}\\right)' = \\frac{U'V - UV'}{V^2}$$\n\n$$(1/V)' = -\\frac{U'}{U^2}$$\n\n\
+        ## Probabilités totales\n\nP(B) = Probabi\nlité de B sachant A fois P(A)\n\n\
+        ## Suites\n\n- Suite arithmétique : $u_n = u_0 + nr$\n- Suite géométrique : $u_n = u_0 q^n$\n";
+    let path = profile.path().join("Rappel.md");
+    std::fs::write(&path, course).unwrap();
+    let mut window = open_at(profile.place_with(&ai), SIZE);
+    window.app.works.import(&[path]);
+    window.wait("the import", |app| app.works.imports().iter().all(|task| !task.active()));
+    let before = ai.asked();
+    ask(&mut window, "Lis mon rappel de première : dérivées, probabilités, suites. Tout est correct ?");
+    answered(&mut window, 2);
+    let answer = |app: &QuickNote| {
+        app.chat.talk().and_then(|talk| talk.messages.last()).map(|message| message.id.clone())
+    };
+    window.wait("its passages", |app| answer(app).is_some_and(|id| app.chat.preview().cited(&id).is_some()));
+    let id = answer(&window.app).expect("an answer");
+    let kept = window.app.chat.talk().and_then(|talk| talk.messages.last()).expect("it").clone();
+    assert_eq!(kept.spots.len(), 2);
+    assert_eq!(window.app.chat.preview().cited(&id), Some(3));
+    assert!(!window.names().iter().any(|name| name.contains(['⟪', '⟫'])), "{:#?}", window.names());
+    assert_eq!(ai.asked(), before + 1, "nothing in it is taken for a formula left open");
+    window.settle();
+    window.capture("endroit-reponse");
+    let label = window.names().into_iter().rfind(|name| name.starts_with("Rappel"));
+    window.click_on(&label.unwrap_or_else(|| panic!("{:#?}", window.names())));
+    window.wait("the preview", |app| app.chat.preview().is_open());
+    window.settle();
+    window.capture("endroit-formule");
+    assert!(said(&window, "Passage 2 sur"), "{:#?}", window.names());
+    window.click_on("Passage suivant");
+    window.settle();
+    window.capture("endroit-mot");
+}
+
 /// The highlighter runs through the sentence, then through the passage, and the window rests once
 /// it is done: nothing is drawn again for nothing.
 #[test]

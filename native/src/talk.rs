@@ -173,6 +173,9 @@ pub struct Message {
     pub sources: Vec<Source>,
     #[serde(deserialize_with = "each")]
     pub saved_documents: Vec<Document>,
+    /// The places of the courses the AI showed with its sources.
+    #[serde(deserialize_with = "each")]
+    pub spots: Vec<crate::spot::Spot>,
     #[serde(rename = "contextSummary", deserialize_with = "perhaps")]
     pub choice: Option<Choice>,
     #[serde(rename = "contextUsage", deserialize_with = "perhaps")]

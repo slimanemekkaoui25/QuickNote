@@ -15,6 +15,7 @@ use crate::icons::Icon;
 use crate::look;
 use crate::prose::{Inks, Prose};
 use crate::rich::Press;
+use crate::spot;
 use crate::talk::{Message, Passage, Quotes, Source};
 
 /// The tag of the sheet of paper, far from those of the texts of the conversation.
@@ -75,6 +76,8 @@ struct Sheet {
     message: String,
     course: usize,
     width: f32,
+    /// The passage it was laid out for.
+    first: usize,
     prose: Prose,
     /// The passages it shows, by number: those it could not find are not marked.
     found: Vec<usize>,
@@ -130,11 +133,12 @@ impl Preview {
                 Some(cite::Source { name: course.document.name.clone(), page: quote.page })
             })
             .collect();
-        let mut cited = cite::cite_from(&message.text, &texts, &sources);
+        let mut cited = cite::cite_from(&message.text, &texts, &sources, &message.spots);
         // A passage whose words are lost is still shown at its page.
         for (at, quote) in quotes.passages.iter().enumerate() {
             if quote.is_some() && !cited.order.contains(&at) {
                 cited.order.push(at);
+                cited.places.push(None);
             }
         }
         let read = Read { text: message.text.clone(), passages, quotes, cited };
@@ -213,7 +217,11 @@ impl Preview {
             let page = source.page_number.is_none() || passage.page_number == source.page_number;
             document && page
         };
-        let number = read.cited.order.iter().position(|&at| read.passages.get(at).is_some_and(same));
+        // One with a place to look at, rather than the whole of it.
+        let mut all = read.cited.order.iter().zip(&read.cited.places);
+        let number = all.position(|(&at, place)| place.is_some() && read.passages.get(at).is_some_and(same));
+        let number = number
+            .or_else(|| read.cited.order.iter().position(|&at| read.passages.get(at).is_some_and(same)));
         let number = number.or_else(|| {
             let document =
                 |passage: &Passage| passage.document_id.is_some() && passage.document_id == source.id;
@@ -307,6 +315,9 @@ impl Preview {
                     Some(_) if quote.is_some_and(|quote| !quote.text.is_empty()) => {
                         "Ce passage a changé depuis dans le cours : il n'est pas surligné."
                     }
+                    _ if seen.at < read.cited.cited && self.broad(seen) => {
+                        "Cette phrase parle de tout ce passage, pas d'un endroit précis."
+                    }
                     _ => why,
                 };
                 ui.column().w_fill().children(|ui| {
@@ -379,35 +390,44 @@ impl Preview {
     /// Lays out the course of the passage shown, its passages marked, unless it already is.
     fn lay(&mut self, press: &mut Press, course: usize, width: f32) {
         let Some(seen) = &self.seen else { return };
+        let number = seen.at + 1;
         let same = self.sheet.as_ref().is_some_and(|sheet| {
-            sheet.message == seen.message && sheet.course == course && sheet.width == width
+            let kept = sheet.message == seen.message && sheet.course == course && sheet.width == width;
+            kept && (sheet.first == number || sheet.found.contains(&number))
         });
         if same {
             return;
         }
         let Some(read) = self.read(&seen.message) else { return };
         let Some(pages) = read.quotes.courses.get(course).map(|course| &course.pages) else { return };
-        // Its passages, by number, on their pages.
-        let ours: Vec<(usize, &crate::talk::Quote)> = read
+        // Its passages, by number, on their pages: the one shown first, as those that share some of
+        // its words give way to it.
+        let mut ours: Vec<Ours> = read
             .cited
             .order
             .iter()
             .enumerate()
             .filter_map(|(at, &passage)| {
                 let quote = read.quotes.passages.get(passage)?.as_ref()?;
-                (quote.course == course).then_some((at + 1, quote))
+                let place = read.cited.places.get(at)?.as_ref();
+                (quote.course == course).then_some(Ours { number: at + 1, quote, place })
             })
             .collect();
-        // A long passage is narrowed to the sentences its answer echoes.
-        let said = |number: usize| cite::said(&read.cited.text, number);
-        let (text, runs) = course_text(pages, &ours, &said);
+        ours.sort_by_key(|ours| (ours.number != number, ours.place.is_none(), ours.number));
+        let (text, runs) = course_text(pages, &ours);
         let found = runs.iter().map(|(_, number)| *number).collect();
         let marked = cite::mark(&text, &runs);
         let mut prose = Prose::default();
         prose.set(press, &marked, width);
         let message = seen.message.clone();
         let heard = crate::prose::heard(&text);
-        self.sheet = Some(Sheet { message, course, width, prose, found, heard });
+        self.sheet = Some(Sheet { message, course, width, first: number, prose, found, heard });
+    }
+
+    /// Whether what is shown is a whole passage, without a place in it to look at.
+    fn broad(&self, seen: &Seen) -> bool {
+        let read = self.read(&seen.message);
+        read.is_some_and(|read| read.cited.places.get(seen.at).is_some_and(Option::is_none))
     }
 
     /// Whether something still moves: the frames that follow are drawn.
@@ -524,17 +544,27 @@ impl Preview {
             all.map(|(_, line)| Rect::new(at.x + line.x, at.y + line.y, line.w, line.h)).collect()
         };
         // The other passages of the answer, lightly.
-        for number in &sheet.found {
+        let broad = |number: usize| {
+            let places = self.read(&seen.message).map(|read| &read.cited.places);
+            places.and_then(|places| places.get(number - 1)).is_some_and(Option::is_none)
+        };
+        for number in sheet.found.iter().filter(|number| !broad(**number)) {
             let soft = runs(*number);
             sweep(frame, &soft, 1.0, 0.0, (MARKER.alpha(0.17), MARKER.alpha(0.0)), rect);
         }
-        if let Some(before) = seen.before.filter(|before| *before != seen.at) {
+        if let Some(before) = seen.before.filter(|before| *before != seen.at && !broad(before + 1)) {
             let left = 1.0 - progress(times.elapsed, 0, ERASE);
             sweep(frame, &runs(before + 1), left, 0.0, (MARKER.alpha(0.5), TIP_PAPER.alpha(0.6)), rect);
         }
         let done = progress(times.elapsed, times.course, times.course + times.course_length);
         let wet = wetness(times.elapsed, times.course, times.course + times.course_length);
-        sweep(frame, &runs(number), done, wet, (MARKER.alpha(0.5), TIP_PAPER.alpha(0.6)), rect);
+        if !broad(number) {
+            sweep(frame, &runs(number), done, wet, (MARKER.alpha(0.5), TIP_PAPER.alpha(0.6)), rect);
+        } else if let Some((first, last)) = runs(number).first().zip(runs(number).last()) {
+            // A whole passage has a line along it: highlighted, it would not say where to look.
+            let tall = (last.y + last.h - first.y) * smooth(done);
+            frame.rounded(Rect::new(at.x - 7.0, first.y, 3.0, tall), 1.5, STAMP.alpha(0.7));
+        }
         // Each passage numbered in the margin.
         let started = times.elapsed >= times.course;
         let font = Font::mono(10.0).weight(FontWeight(560));
@@ -694,15 +724,22 @@ fn about(course: &crate::talk::Quoted) -> String {
     }
 }
 
-/// The text of a course as the sheet shows it, and where each passage is in it, by number. A
-/// long course keeps the pages around its passages.
+/// A passage of an answer in its course: its number, and the place of it the answer speaks of.
+struct Ours<'q> {
+    number: usize,
+    quote: &'q crate::talk::Quote,
+    place: Option<&'q std::ops::Range<usize>>,
+}
+
+/// The text of a course as the sheet shows it, and where each passage is in it, by number. The
+/// first ones go before those that share some of their words. A long course keeps the pages around
+/// its passages.
 fn course_text(
     pages: &[crate::reading::Page],
-    quotes: &[(usize, &crate::talk::Quote)],
-    said: &dyn Fn(usize) -> String,
+    quotes: &[Ours],
 ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
     let total: usize = pages.iter().map(|page| page.text.len()).sum();
-    let wanted: Vec<u32> = quotes.iter().filter_map(|(_, quote)| quote.page).collect();
+    let wanted: Vec<u32> = quotes.iter().filter_map(|ours| ours.quote.page).collect();
     let near = |number: u32| wanted.is_empty() || wanted.iter().any(|page| page.abs_diff(number) <= 1);
     let kept: Vec<&crate::reading::Page> =
         pages.iter().filter(|page| total <= MOST || near(page.page_number)).collect();
@@ -720,7 +757,7 @@ fn course_text(
     }
     // A single page too long: the part around the passages.
     let mut runs: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
-    for (number, quote) in quotes {
+    for Ours { number, quote, place } in quotes {
         if quote.text.trim().is_empty() {
             continue;
         }
@@ -730,7 +767,13 @@ fn course_text(
                     .map(|run| run.start + start..run.end + start)
             });
         let Some(run) = on_page.or_else(|| cite::locate(&text, &quote.text)) else { continue };
-        let run = cite::narrow(&text, run, &said(*number));
+        let run = match place {
+            Some(place) => {
+                let Some(place) = cite::within(&text, &run, &quote.text, place) else { continue };
+                spot::whole(&text, place)
+            }
+            None => run,
+        };
         if runs.iter().all(|(other, _)| run.end <= other.start || run.start >= other.end) {
             runs.push((run, *number));
         }
@@ -762,6 +805,10 @@ mod tests {
         Page { page_number: number, text: text.into() }
     }
 
+    fn whole(number: usize, quote: &Quote) -> Ours<'_> {
+        Ours { number, quote, place: None }
+    }
+
     #[test]
     fn a_course_shows_its_passages_on_their_pages() {
         let pages = [
@@ -770,7 +817,7 @@ mod tests {
         ];
         let quote = Quote { course: 0, page: Some(2), text: "absorbe du dioxyde de carbone.".into() };
         let lost = Quote { course: 0, page: Some(1), text: "Rien de tout cela ici".into() };
-        let (text, runs) = course_text(&pages, &[(1, &quote), (2, &lost)], &|_| String::new());
+        let (text, runs) = course_text(&pages, &[whole(1, &quote), whole(2, &lost)]);
         assert_eq!(
             text,
             "Une plante verte ne mange pas.\n\n---\n\nLa plante absorbe du dioxyde de carbone.\nFin"
@@ -780,13 +827,74 @@ mod tests {
         assert_eq!(runs[0].1, 1);
     }
 
+    /// What is highlighted in a course of one page for an answer that shows places of it: for each
+    /// number, its words, or nothing when it speaks of the whole page.
+    fn highlighted(course: &str, says: &str) -> Vec<Option<String>> {
+        let mut places = Vec::new();
+        let (said, spots) = spot::settle(&spot::lift(says, &mut places), &places);
+        let quote = Quote { course: 0, page: Some(1), text: course.into() };
+        let document = Document { name: "Rappel.pdf".into(), ..Document::default() };
+        let quoted = crate::talk::Quoted { document, mime: None, pages: vec![page(1, course)] };
+        let quotes = Quotes { courses: vec![quoted], passages: vec![Some(quote.clone())] };
+        let choice = crate::talk::Choice { passages: vec![Passage::default()], ..Default::default() };
+        let message =
+            Message { id: "m".into(), text: said, spots, choice: Some(choice), ..Message::default() };
+        let mut preview = Preview::default();
+        preview.quoted(&message, Ok(quotes));
+        let cited = &preview.read("m").unwrap().cited;
+        let words = |(at, place): (usize, &Option<std::ops::Range<usize>>)| {
+            let ours = Ours { number: at + 1, quote: &quote, place: Some(place.as_ref()?) };
+            let (text, runs) = course_text(&[page(1, course)], &[ours]);
+            // Marked, the course still reads the same.
+            assert_eq!(cite::unmarked_text(&cite::mark(&text, &runs)), text);
+            Some(text[runs.first()?.0.clone()].to_string())
+        };
+        cited.places.iter().enumerate().map(words).collect()
+    }
+
+    /// Three sentences about one page of formulas without a stop: each shows its own place, and
+    /// the one about the whole page none.
+    #[test]
+    fn each_sentence_highlights_the_place_it_speaks_of() {
+        let says = "**Tout est correct, sauf deux points [Rappel.pdf, p.1].**\n\n\
+            * La dérivée de l'inverse est fausse [Rappel.pdf, p.1]⟪(1/V)'⟫⟪-U'/U²⟫.\n\
+            * Le mot « Probabilité » est coupé en deux [Rappel.pdf, p.1]⟪P(B) = Probabi⟫⟪lité de B⟫.";
+        let plain = "Rappel de première\n(U + V)' = U' + V'\n(U/V)' = (U'V - UV')/V²\n(1/V)' = -U'/U²\n\
+            Probabilités totales\nP(B) = Probabi\nlité de B sachant A\nSuites arithmétiques";
+        assert_eq!(
+            highlighted(plain, says),
+            [None, Some("1/V)' = -U'/U²".into()), Some("P(B) = Probabi\nlité de B".into())]
+        );
+        // The same page written with formulas set apart, then in a table.
+        let apart = "# Rappel\n\n$$(U/V)' = \\frac{U'V - UV'}{V^2}$$\n\n$$(1/V)' = -\\frac{U'}{U^2}$$\n\n\
+            P(B) = Probabi\nlité de B sachant A";
+        assert_eq!(highlighted(apart, says)[1].as_deref(), Some("$$(1/V)' = -\\frac{U'}{U^2}$$"));
+        let table = "| Fonction | Dérivée |\n|---|---|\n| $U/V$ | $(U'V - UV')/V^2$ |\n\
+            | $(1/V)'$ | $-U'/U^2$ |\n\nP(B) = Probabi\nlité de B sachant A";
+        assert_eq!(highlighted(table, says)[1].as_deref().map(str::trim), Some("$(1/V)'$ | $-U'/U^2$"));
+    }
+
+    /// A place the AI made up highlights nothing false, and never the whole page.
+    #[test]
+    fn a_place_that_is_not_there_is_not_highlighted() {
+        let course = "Rappel de première\n(U/V)' = (U'V - UV')/V²\n(1/V)' = -U'/U²\n".repeat(6);
+        let says = "Une phrase inventée [Rappel.pdf, p.1]⟪le théorème de Thalès⟫⟪proportionnelles⟫.";
+        assert_eq!(highlighted(&course, says), [None]);
+        // An answer from before, without any place: found by its words.
+        let filler = "Une plante verte ne mange pas. Le soleil se couche tard en été. ".repeat(4);
+        let prose = format!("{filler}La photosynthèse des feuilles fabrique du glucose. {filler}");
+        let says = "La photosynthèse des feuilles fabrique du glucose [Rappel.pdf, p.1].";
+        let found = highlighted(&prose, says);
+        assert_eq!(found, [Some("La photosynthèse des feuilles fabrique du glucose.".into())]);
+    }
+
     #[test]
     fn a_long_course_keeps_the_pages_around_its_passages() {
         let long = "mot ".repeat(4000);
         let pages: Vec<Page> =
             (1..=8).map(|number| page(number, &format!("Page {number}. {long}"))).collect();
         let quote = Quote { course: 0, page: Some(5), text: "Page 5. mot mot mot".into() };
-        let (text, runs) = course_text(&pages, &[(1, &quote)], &|_| String::new());
+        let (text, runs) = course_text(&pages, &[whole(1, &quote)]);
         assert!(text.starts_with("Page 4."), "{}", &text[..20]);
         assert!(text.contains("Page 6.") && !text.contains("Page 7.") && !text.contains("Page 3."));
         assert_eq!(&text[runs[0].0.clone()], "Page 5. mot mot mot");

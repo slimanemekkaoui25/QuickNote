@@ -39,6 +39,15 @@ Sur les documents :
 - Si un document est dans l'inventaire mais sans contenu lisible, dis-le clairement — n'invente pas son contenu.
 - Le contexte système actuel prime sur les anciens messages concernant l'accès aux documents.";
 
+/// How the AI shows the place of a course it speaks of, to be highlighted beside its answer.
+const PLACES: &str = "
+Montrer l'endroit exact du cours :
+- Juste après chaque source entre crochets, sans espace, recopie le début puis la fin de l'endroit précis dont parle ta phrase : [Page 277(1G).pdf, p.2]⟪premiers mots⟫⟪derniers mots⟫. L'application surligne du premier au dernier mot, et l'élève ne voit jamais ces marques.
+- Recopie ces mots lettre pour lettre depuis l'extrait, même s'ils contiennent une erreur ou une formule mal écrite : ne corrige rien et ne les convertis pas en LaTeX. 3 à 8 mots de chaque côté ; pour un endroit très court, une seule marque qui le contient en entier.
+- Vise le plus petit endroit utile : la ligne, la formule ou la phrase concernée, jamais tout l'extrait. Quand tu relèves une erreur dans le cours, montre la ligne qui la contient.
+- Un endroit par phrase : si tu parles de deux endroits, fais deux phrases, chacune avec sa source et ses marques.
+- Si la phrase parle du document en général, mets la source sans marque.";
+
 const LEGACY: &str = "Calibre prudemment la longueur et la profondeur: une question simple appelle une reponse courte; une demande complexe peut etre developpee.";
 
 fn base() -> String {
@@ -148,7 +157,8 @@ pub fn system(asked: &System) -> String {
             .iter()
             .map(|document| format!("--- {} ---\n{}", line(document), cut(&readable(document), 1600)))
             .collect();
-        format!("\n\nDocuments pertinents avec contenu lisible ({}):\n{}", documents.len(), each.join("\n\n"))
+        let each = each.join("\n\n");
+        format!("\n\nDocuments pertinents avec contenu lisible ({}):\n{each}\n{PLACES}", documents.len())
     };
     let unread = match asked.unread {
         [] => String::new(),

@@ -17,6 +17,7 @@ use crate::api::{Provider, Trouble};
 use crate::search::evidence::{as_documents, compact, told as evidence_told, validated};
 use crate::search::meaning::Meaning;
 use crate::search::{self, Asked as Looked, Control, Found};
+use crate::spot;
 use crate::store::loose::{clean, length, list, pattern, text, trim};
 use crate::store::{Again, Chat, Course, KEPT, Kept, Made, Store, chat_name, history, tidied};
 use crate::talk::{Choice, Discovery, Failure, Message, Speech, Tool, Word};
@@ -386,7 +387,7 @@ impl Talk<'_, '_> {
                 Heard::Instead(instead) => Word::Instead(instead.into()),
             })
         };
-        let first = model.tell(&request, stop, &mut hear)?;
+        let mut first = model.tell(&request, stop, &mut hear)?;
         if stop() {
             return Err(stopped("Génération annulée avant la sauvegarde."));
         }
@@ -395,7 +396,16 @@ impl Talk<'_, '_> {
         }
         let kind = if mode == "discovery" { "discovery" } else { "chat" };
         let held = Held { kind, manner: &given.plan.manner, packet: &given.found.packet, at: self.at };
-        let reviewed = critic::review(&first, held, |request| model.ask(&request, stop), &request)?;
+        // The places it shows of the courses are no part of what is looked over.
+        let mut places = Vec::new();
+        first.text = spot::lift(&first.text, &mut places);
+        let repair = |mut request: Request| {
+            request.messages.iter_mut().for_each(|said| said.text = spot::restore(&said.text, &places));
+            let mut again = model.ask(&request, stop)?;
+            again.text = spot::lift(&again.text, &mut places);
+            Ok(again)
+        };
+        let reviewed = critic::review(&first, held, repair, &request)?;
         if reviewed.replaced {
             tell(Word::Instead(reviewed.text.clone()));
         }
@@ -408,11 +418,13 @@ impl Talk<'_, '_> {
         if stop() {
             return Err(stopped("Génération annulée avant la sauvegarde."));
         }
+        let (said, spots) = spot::settle(&tidied(&reviewed.text), &places);
         let assistant = json!({
             "id": chat_name(),
             "role": "assistant",
             "mode": mode,
-            "text": tidied(&reviewed.text),
+            "text": said,
+            "spots": spots,
             "sources": sources(&given.found.packet),
             "contextSummary": given.found.summary,
             "tutorTurnPlan": given.plan.turn,
